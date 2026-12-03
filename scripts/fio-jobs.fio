@@ -1,0 +1,27 @@
+; Deelvraag 4: schrijfsnelheid. Gebruik: DEV=/dev/drbd0 fio fio-jobs.fio
+[global]
+filename=${DEV}
+ioengine=libaio
+direct=1
+time_based=1
+runtime=60
+group_reporting=1
+
+[latency-4k]
+; kleine schrijfacties, een voor een, met fsync: wat een database voelt
+rw=randwrite
+bs=4k
+iodepth=1
+fsync=1
+
+[iops-4k]
+stonewall
+rw=randwrite
+bs=4k
+iodepth=16
+
+[doorvoer-1m]
+stonewall
+rw=write
+bs=1m
+iodepth=4

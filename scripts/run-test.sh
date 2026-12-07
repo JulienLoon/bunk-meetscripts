@@ -22,4 +22,5 @@ fi
 wait $LOGPID || true
 kill $WPID 2>/dev/null || true
 echo "laatst bevestigd: $(tail -1 "$OUT/acks.csv" | cut -d, -f1)" | tee "$OUT/samenvatting.txt"
-echo "S1: failover doen en 'sudo python3 ~/bunk-test/scripts/verify.py $DEV <nummer>' draaien. S2: replica aanzetten, resynctijd meten."
+python3 "$DIR/analyse.py" "$OUT/acks.csv" - "$OUT/kill-tijd.txt" | tee "$OUT/analyse.txt"
+echo "S1: failover doen en 'sudo python3 ~/bunk-test/scripts/verify.py $DEV <nummer>' draaien, daarna 'python3 $DIR/analyse.py $OUT/acks.csv <laatst aanwezig> $OUT/kill-tijd.txt'. S2: replica aanzetten, resynctijd meten."

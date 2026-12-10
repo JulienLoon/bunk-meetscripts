@@ -214,7 +214,10 @@ cmd_test() {
     local TERUG; TERUG=$(date +%s)
     if [ -n "$RESYNC" ]; then
       local CHECK=${RESYNC//__TERUG__/$TERUG}
-      [ "$V" = V1 ] || [ "$V" = V2 ] && echo "DRBD: zorg dat r0 op $KILL weer up is (drbdadm up r0) als dat niet vanzelf gebeurt."
+      if [ "$V" = V1 ] || [ "$V" = V2 ]; then
+        echo "DRBD op $KILL weer aanzetten (drbdadm up r0)"
+        $SSH "$KILL" "grep -q 'cs:' /proc/drbd 2>/dev/null || sudo drbdadm up r0" && groen "r0 is up op $KILL" || rood "drbdadm up r0 op $KILL mislukt: doe het met de hand"
+      fi
       printf "Wachten op resync "
       local T0=$SECONDS
       local OP=$SURV; [ "$RESYNC_OP" = terug ] && OP=$KILL

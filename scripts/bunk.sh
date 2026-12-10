@@ -176,7 +176,8 @@ cmd_test() {
   local STATUS_AAN=0
   if [ -n "$STATUS" ] && [ "$SURV" != "$KILL" ]; then
     stap "2/5 statuslog.sh starten op $SURV"
-    $SSH "$SURV" "sudo pkill -f '[s]tatuslog.sh'; nohup sudo timeout 1800 $REMOTE_SCRIPTS/statuslog.sh $STATUS > /tmp/status.log 2>&1 &" \
+    $SSH "$SURV" "sudo pkill -f '[s]tatuslog.sh'" || true   # oude statuslog opruimen (eigen opdracht, anders raakt pkill zichzelf)
+    $SSH "$SURV" "nohup sudo timeout 1800 bash $REMOTE_SCRIPTS/statuslog.sh $STATUS > /tmp/status.log 2>&1 < /dev/null &" \
       && { STATUS_AAN=1; groen "statuslog loopt"; } || rood "statuslog kon niet starten (test gaat door)"
   else
     stap "2/5 statuslog overgeslagen (geen overlevende node om te meten)"
@@ -247,7 +248,8 @@ cmd_fio() {
   stap "fio voor $V ($NAAM) op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
   cmd_check "$V" fio || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   for n in $NODES; do
-    $SSH "$n" "pkill -f '[v]mstat -n -w -t'; nohup $REMOTE_SCRIPTS/resources.sh /tmp/res-$V-$n.log > /dev/null 2>&1 &" && groen "resources.sh loopt op $n"
+    $SSH "$n" "pkill -f '[v]mstat -n -w -t'" || true
+    $SSH "$n" "nohup bash $REMOTE_SCRIPTS/resources.sh /tmp/res-$V-$n.log > /dev/null 2>&1 < /dev/null &" && groen "resources.sh loopt op $n"
   done
   sleep 2
   $SSH "$WRITER" "sudo DEV=$DEV fio --output-format=json --output=/tmp/fio-$V.json $REMOTE_SCRIPTS/fio-jobs.fio" || rood "fio gaf een fout"

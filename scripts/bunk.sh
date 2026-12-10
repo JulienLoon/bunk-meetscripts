@@ -5,6 +5,7 @@
 #   bunk.sh fio <variant>                           snelheid (fio) + CPU/geheugen
 #   bunk.sh verify <run-map> <node> <apparaat>      alleen verify opnieuw doen
 #   bunk.sh overzicht                               welke runs zijn al gedaan
+#   bunk.sh check <variant>                         staat alles klaar voor deze variant?
 #
 # Voorbeelden:
 #   bunk.sh test V1 S1 1     DRBD protocol C, schrijfnode valt uit, herhaling 1
@@ -58,6 +59,68 @@ variant() {
   esac
 }
 
+# ---------- benodigdheden per variant ----------
+# Elke regel: node | controle (shell) | wat je mist / hoe je het oplost
+benodigd() {
+  local V=$1 fio=${2:-}
+  echo "node1^test -b /dev/vdb^lege dataschijf /dev/vdb (10 GB) koppelen in Educloud"
+  echo "node1^sudo -n true^sudo zonder wachtwoord: echo \"\$USER ALL=(ALL) NOPASSWD:ALL\" | sudo tee /etc/sudoers.d/bunktest"
+  echo "node1^test -f ~/bunk-test/scripts/writer.py^scripts: git clone/pull naar ~/bunk-test"
+  [ -n "$fio" ] && echo "node1^command -v fio^fio: sudo apt install -y fio"
+  case "$V" in
+    V1|V2)
+      for n in node1 node2; do
+        echo "$n^test -b /dev/vdb^lege dataschijf /dev/vdb op $n"
+        echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
+        echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
+        echo "$n^command -v drbdadm^DRBD-tools: sudo apt install -y drbd-utils"
+        echo "$n^test -f /etc/drbd.d/r0.res^configbestand /etc/drbd.d/r0.res (zie testdocument, V1/V2 stap 2)"
+        echo "$n^grep -q 'cs:' /proc/drbd^DRBD-resource niet actief: sudo drbdadm create-md r0 && sudo drbdadm up r0"
+      done
+      echo "node1^grep -q 'ro:Primary' /proc/drbd^node1 is niet primary: sudo drbdadm primary --force r0 (alleen op node1)"
+      [ "$V" = V2 ] && echo "node1^grep -q 'protocol A' /etc/drbd.d/r0.res^V2 vraagt protocol A: zet 'protocol A;' in r0.res op beide nodes en draai sudo drbdadm adjust r0"
+      [ "$V" = V1 ] && echo "node1^grep -q 'protocol C' /etc/drbd.d/r0.res^V1 vraagt protocol C: zet 'protocol C;' in r0.res op beide nodes en draai sudo drbdadm adjust r0" ;;
+    V3)
+      for n in node1 node2; do
+        echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
+        echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
+        echo "$n^command -v zfs^ZFS-tools: sudo apt install -y zfsutils-linux sanoid"
+        echo "$n^sudo zpool list tank^pool ontbreekt: sudo zpool create tank /dev/vdb"
+      done
+      echo "node1^command -v syncoid^syncoid: sudo apt install -y sanoid"
+      echo "node1^test -b /dev/zvol/tank/test^zvol ontbreekt: sudo zfs create -V 8G tank/test"
+      echo "node1^sudo ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@node2 true^root op node1 kan niet zonder wachtwoord naar node2: sudo ssh-copy-id root@node2"
+      echo "node2^sudo zfs list tank/test^eerste kopie ontbreekt: op node1 sudo syncoid tank/test root@node2:tank/test"
+      echo "node1^test -f /etc/cron.d/bunk-syncoid^cron voor syncoid elke minuut: /etc/cron.d/bunk-syncoid (zie testdocument)" ;;
+    V4)
+      for n in node1 node2 node3; do
+        echo "$n^command -v podman^Ceph-basis: sudo apt install -y podman lvm2 chrony"
+        echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
+      done
+      for n in node1 node2; do
+        echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
+        echo "$n^command -v ceph^ceph-common: sudo apt install -y ceph-common (node2 is ook beheernode)"
+        echo "$n^sudo ceph -s^Ceph niet bereikbaar vanaf $n (op node2: label _admin, zie testdocument)"
+      done
+      echo "node1^command -v cephadm^cephadm: sudo apt install -y cephadm, daarna cephadm bootstrap --mon-ip 10.1.1.11"
+      echo "node1^[ \"\$(sudo ceph osd stat -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"num_up_osds\"])')\" -ge 3 ]^niet alle 3 OSD's draaien: sudo ceph orch daemon add osd nodeX:/dev/vdb"
+      echo "node1^sudo rbd info test^RBD-image 'test' ontbreekt (zie testdocument, V4 pool en image)"
+      echo "node1^test -b /dev/rbd0^image niet gemapt op node1: sudo rbd map test" ;;
+  esac
+}
+
+cmd_check() {   # cmd_check <variant> [fio]  → 0 als alles klaarstaat
+  local V=$1; variant "$V"
+  stap "Benodigdheden voor $V ($NAAM)"
+  local mis=0 node controle uitleg
+  while IFS='^' read -r node controle uitleg; do
+    if $SSH "$node" "$controle" >/dev/null 2>&1; then groen "  ok   $node: $controle"
+    else rood "  MIST $node: $uitleg"; mis=$((mis + 1)); fi
+  done < <(benodigd "$V" "${2:-}" | awk -F'^' '!gezien[$1 FS $2]++')
+  if [ $mis -eq 0 ]; then groen "Alles staat klaar voor $V."; else rood "$mis ding(en) ontbreken nog voor $V. Los ze op en draai: ./bunk.sh check $V"; fi
+  return $mis
+}
+
 wacht_op_node() {   # wacht tot een node weer via SSH bereikbaar is
   local node=$1 start=$SECONDS
   printf "Wachten tot %s terug is " "$node"
@@ -103,6 +166,7 @@ cmd_test() {
   for n in $(echo "$WRITER $KILL $SURV" | tr ' ' '\n' | sort -u); do
     $SSH "$n" true 2>/dev/null && groen "$n bereikbaar" || fout "$n niet bereikbaar via SSH"
   done
+  cmd_check "$V" || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER (is $NAAM opgezet?)"
   if [ -n "$RESYNC" ] && [ "$V" != V3 ]; then
     $SSH "$SURV" "$RESYNC" 2>/dev/null && groen "$NAAM is in orde (gesynchroniseerd)" \
@@ -181,7 +245,7 @@ cmd_fio() {
   mkdir -p "$RES/fio" "$RES/resources"
   local NODES="$WRITER"; [ "$REPLICA" != "$WRITER" ] && NODES="$WRITER $REPLICA"
   stap "fio voor $V ($NAAM) op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
-  $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER"
+  cmd_check "$V" fio || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   for n in $NODES; do
     $SSH "$n" "pkill -f '[v]mstat -n -w -t'; nohup $REMOTE_SCRIPTS/resources.sh /tmp/res-$V-$n.log > /dev/null 2>&1 &" && groen "resources.sh loopt op $n"
   done
@@ -212,5 +276,6 @@ case "${1:-}" in
   fio) shift; cmd_fio "$@" ;;
   verify) shift; [ $# -eq 3 ] || fout "gebruik: bunk.sh verify <run-map> <node> <apparaat>"; doe_verify "$@" ;;
   overzicht) cmd_overzicht ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  check) shift; [ $# -ge 1 ] || fout "gebruik: bunk.sh check <V0-V4>"; cmd_check "$1" fio ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

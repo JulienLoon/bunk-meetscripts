@@ -17,6 +17,7 @@ cd ~/bunk-test/scripts
 ./bunk.sh test V1 S1 1     # DRBD protocol C, schrijfnode valt uit, herhaling 1
 ./bunk.sh test V1 S2 1     # DRBD protocol C, replica valt uit
 ./bunk.sh fio V1           # snelheid + CPU/geheugen
+./bunk.sh check V1         # staat alles klaar voor DRBD? (doen test en fio ook zelf)
 ./bunk.sh overzicht        # welke runs zijn al gedaan
 ```
 
@@ -43,6 +44,7 @@ Draai `bunk.sh` altijd op de **logger**, vanuit `~/bunk-test/scripts`. Zonder pa
 | `fio` | `<variant>` | `./bunk.sh fio V3` |
 | `verify` | `<run-map> <node> <apparaat>` | `./bunk.sh verify resultaten/V1-S1-r1 node2 /dev/drbd0` |
 | `overzicht` | geen | `./bunk.sh overzicht` |
+| `check` | `<variant>` | `./bunk.sh check V1`: staat alles klaar op de nodes? Zegt wat er mist en hoe je het oplost. |
 
 | Parameter | Waarden | Betekenis |
 |---|---|---|

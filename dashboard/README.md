@@ -58,7 +58,7 @@ fio en de resource-logs van de nodes en zet ze op de juiste plek.
 |---|---|---|
 | `acks.csv`, `kill-tijd.txt` | `resultaten/<V>-<S>-r<n>/` | blokken, snelheid, bevriezing, blokken per seconde |
 | `verify.txt` | zelfde run-map | verloren blokken en RPO (S1) |
-| `status.log` | zelfde run-map | detectietijd (deelvraag 5): eerste verandering van de DRBD-toestand (cs/ro/ds) of Ceph-gezondheid na de kill. ZFS meldt zelf geen uitval, dus daar blijft het leeg. |
+| `status.log` | zelfde run-map | detectietijd (deelvraag 5): eerste verandering van de DRBD-verbindingsstatus (cs:) of de Ceph-gezondheid na de kill. ZFS meldt zelf geen uitval, dus daar blijft het leeg. |
 | `resync-s.txt`, `failover-s.txt` | zelfde run-map | resynctijd (S2) en failovertijd (S1) |
 | `fio-<V>.json` | `resultaten/fio/` | IOPS, doorvoer en latency (schrijven + fsync opgeteld) |
 | `res-<V>-<node>.log` | `resultaten/resources/` | CPU en geheugen; de eerste vmstat-regel (gemiddelde sinds opstarten) telt niet mee |

@@ -340,7 +340,7 @@
         <tr><td><b>Bevriezing</b></td><td class="wrap">Het langste gat tussen twee bevestigingen: zo lang stond het schrijven stil, bijvoorbeeld terwijl de techniek op een uitgevallen replica wachtte.</td></tr>
         <tr><td><b>Failover</b></td><td class="wrap">De overlevende node neemt de rol van de uitgevallen node over (bijv. <code>drbdadm primary</code> of <code>rbd map</code>).</td></tr>
         <tr><td><b>Resync</b></td><td class="wrap">Een teruggekomen replica haalt de gemiste wijzigingen in. Zolang dat duurt, is er maar één volledige kopie.</td></tr>
-        <tr><td><b>Detectietijd</b></td><td class="wrap">Hoe lang na de uitval de techniek het zelf meldt (DRBD: verbindingsstatus, Ceph: HEALTH_WARN). ZFS meldt zelf geen uitval.</td></tr>
+        <tr><td><b>Detectietijd</b></td><td class="wrap">Hoe lang na de uitval de techniek het zelf meldt. DRBD: de verbinding met de andere node is verbroken (cs: gaat van Connected naar bijv. WFConnection); soms meldt DRBD eerder al dat de schijf van de andere node weg is (Diskless), maar dat signaal komt niet altijd. Ceph: HEALTH_WARN. ZFS meldt zelf geen uitval.</td></tr>
         <tr><td><b>IOPS</b></td><td class="wrap">Aantal schrijfacties per seconde (fio, blokken van 4 KiB, 16 tegelijk).</td></tr>
         <tr><td><b>Latency p99</b></td><td class="wrap">99 van de 100 schrijfacties zijn sneller dan dit. Laat de uitschieters zien die klanten merken.</td></tr>
         <tr><td><b>Synchroon / asynchroon</b></td><td class="wrap">Synchroon: pas bevestigd als de kopie het ook heeft (veilig, trager). Asynchroon: bevestigd zodra het lokaal staat, de kopie loopt iets achter (sneller, kan verlies geven).</td></tr>
@@ -473,7 +473,9 @@ function analyseerRun(r, seq, t) {
 }
 
 function statusSleutel(v, tekst) {
-  if (v === "V1" || v === "V2") { const m = tekst.match(/\b(cs|ro|ds):\S+/g); return m ? m.join(" ") : null; }
+  // DRBD: alleen de verbindingsstatus (cs:). Het schijfsignaal (ds:Diskless) komt soms wel en soms niet,
+  // de verbroken verbinding komt altijd: daarmee zijn de runs eerlijk te vergelijken.
+  if (v === "V1" || v === "V2") { const m = tekst.match(/\bcs:\S+/); return m ? m[0] : null; }
   if (v === "V4") { const m = tekst.match(/HEALTH_\w+/); return m ? m[0] : null; }
   return null;
 }

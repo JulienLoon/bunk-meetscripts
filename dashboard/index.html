@@ -292,7 +292,7 @@
       <ol>
         <li><b>Schrijven:</b> <code>writer.py</code> op node1 schrijft genummerde blokken van 4 KiB naar de gerepliceerde schijf (0, 1, 2, …).</li>
         <li><b>Pas na bevestiging melden:</b> elke schrijfactie gebruikt <code>O_DIRECT</code> en <code>O_SYNC</code>, dus hij komt pas terug als de opslag zegt "opgeslagen". Pas dan stuurt de writer het nummer naar de logger.</li>
-        <li><b>Stekker eruit:</b> na 30 seconden zet <code>run-test.sh</code> een node hard uit via <code>sysrq</code>, zonder nette shutdown.</li>
+        <li><b>Stekker eruit:</b> na 30 seconden zet <code>run-test.sh</code> een node hard uit met <code>sysrq b</code>: een directe reset zonder dat er iets netjes wordt afgesloten, zoals bij een stroomstoring. De node start daarna vanzelf opnieuw op.</li>
         <li><b>Failover en controle:</b> op de node die overblijft leest <code>verify.py</code> de schijf rechtstreeks uit en zoekt het hoogste nummer dat er nog staat.</li>
         <li><b>Rekenen:</b> verloren blokken = laatst bevestigd − laatst aanwezig. <code>analyse.py</code> rekent dat om naar seconden: de <b>RPO</b>.</li>
       </ol>
@@ -370,6 +370,7 @@
         <li>DRBD 8.4 op Ubuntu: geen tiebreaker (quorum); failover gebeurt pas als node1 echt uit is.</li>
         <li>Beperkte opslag (400 GB) en één snapshot per VM; nodes worden hersteld vanuit een template.</li>
         <li>Educloud is van 18 december 15:00 tot 23 december 14:00 offline.</li>
+        <li>De eerste runs (V0-S1-r1, V1-S1-r1 t/m r3, V1-S2-r1) zijn gedaan met <code>sysrq o</code> (power off). Daarbij sluit de kernel nog apparaten af, waardoor DRBD soms nog "Diskless" kon melden. Vanaf daarna is <code>sysrq b</code> gebruikt (directe reset), wat dichter bij een echte stroomstoring komt.</li>
       </ul>
     </section>
   </section>

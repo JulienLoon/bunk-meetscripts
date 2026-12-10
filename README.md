@@ -104,7 +104,7 @@ Elke test drie keer, zodat één toevalstreffer de conclusie niet bepaalt.
 | Bestand | Draait op | Wat het doet |
 |---|---|---|
 | `bunk.sh` | logger | Doet een hele test of fio-meting en haalt alle data van de nodes op (zie boven). |
-| `run-test.sh` | logger | Eén uitvaltest: start logger en writer, laat 30 s schrijven, noteert het kill-tijdstip en zet de gekozen node hard uit via `sysrq`. Bij S2 laat hij de writer nog 60 s doorschrijven. Daarna draait hij `analyse.py`. |
+| `run-test.sh` | logger | Eén uitvaltest: start logger en writer, laat 30 s schrijven, noteert het kill-tijdstip en zet de gekozen node hard uit met `sysrq b` (directe reset, zoals een stroomstoring; de node start daarna vanzelf opnieuw op). Bij S2 laat hij de writer nog 60 s doorschrijven. Daarna draait hij `analyse.py`. |
 | `writer.py` | schrijvende node (sudo) | Schrijft blokken van 4 KiB met magic, run-ID, volgnummer en tijdstempel, met `O_DIRECT` en `O_SYNC`: elke schrijfactie komt pas terug als de opslag hem bevestigt. Meldt daarna het nummer via TCP aan de logger. Het run-ID zorgt dat blokken van een vorige run nooit meetellen. |
 | `logger.py` | logger | Luistert op TCP-poort 9000 en schrijft elk bevestigd nummer met tijdstempel naar `acks.csv`, regel voor regel. Maakt het bestand bij de start leeg. Stopt na 60 s stilte, lang genoeg om een bevriezing bij S2 mee te meten. |
 | `verify.py` | overlevende node (sudo) | Leest de schijf rechtstreeks (`O_DIRECT`, geen cache) vanaf blok 0 en telt aaneengesloten blokken van de laatste run. Print laatst aanwezig en het aantal verloren blokken. |

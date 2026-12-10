@@ -192,7 +192,7 @@ cmd_test() {
   stap "4/5 Herstel en verify"
   if [ "$S" = S1 ]; then
     if [ "$SURV" = "$KILL" ]; then
-      echo ">>> Start $KILL nu weer in Educloud (Start instance)."
+      echo ">>> $KILL is gereset en start vanzelf opnieuw op. Komt hij niet terug: Start instance in Educloud."
       wacht_op_node "$KILL" || fout "node niet terug"
     elif [ -n "$FAILOVER" ]; then
       echo "Failover op $SURV: $FAILOVER"
@@ -205,11 +205,11 @@ cmd_test() {
     fi
     doe_verify "$MAP" "$SURV" "$VDEV" || rood "verify niet gelukt: later opnieuw met  bunk.sh verify $MAP $SURV $VDEV"
     if [ "$SURV" != "$KILL" ]; then
-      echo ">>> Start $KILL weer in Educloud (Start instance) als je klaar bent om te herstellen."
+      echo ">>> $KILL start vanzelf opnieuw op (reset). Komt hij niet terug: Start instance in Educloud."
       wacht_op_node "$KILL" || true
     fi
   else
-    echo ">>> Start $KILL nu weer in Educloud (Start instance). De resync-meting begint zodra hij terug is."
+    echo ">>> $KILL start vanzelf opnieuw op (reset). Komt hij niet terug: Start instance in Educloud. De resync-meting begint zodra hij terug is."
     wacht_op_node "$KILL" || fout "node niet terug"
     local TERUG; TERUG=$(date +%s)
     if [ -n "$RESYNC" ]; then

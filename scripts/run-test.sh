@@ -15,7 +15,9 @@ $SSH "$NODE" "sudo python3 ~/bunk-test/scripts/writer.py $DEV $LOGIP 9000 600" >
 WPID=$!
 sleep 30                                   # 30 s schrijven, dan de stekker eruit
 date +%s.%N > "$OUT/kill-tijd.txt"
-timeout 5 $SSH "$KILL" "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo o > /proc/sysrq-trigger'" || true
+# sysrq 'b' = directe reset: geen sync, geen nette afsluiting van apparaten (zoals een stroomstoring).
+# (sysrq 'o' sluit eerst nog apparaten af; DRBD kan dan nog 'Diskless' melden en dat geeft te mooie resultaten.)
+timeout 5 $SSH "$KILL" "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'" || true
 if [ "$KILL" != "$NODE" ]; then
   sleep 60; $SSH "$NODE" "sudo pkill -f writer.py" || true
 fi

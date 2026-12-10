@@ -8,6 +8,10 @@ Een kleine webpagina die de map `scripts/resultaten/` uitleest en laat zien:
 - **Alle runs** in één tabel.
 - **Detectie- en resynctijd** (deelvraag 5 en S2), **fio** (deelvraag 4) en **resources** (CPU, geheugen).
 - **Bestanden bekijken**: elk log-, fio- en resourcebestand openen en downloaden.
+- **Exporteren**: alles als ZIP (met berekende CSV's), per variant, per run, en de samenvatting, alle runs, fio en resources als CSV (puntkomma-gescheiden, opent in Excel).
+- **Uitleg**: de opstelling, wat één test doet, V0 t/m V5, S1/S2, wat er per deelvraag gemeten wordt, begrippen en de opdrachten.
+
+Navigeren gaat via het **menu** (☰ linksboven): Overzicht, Run in detail, Alle runs, Snelheid en resources, Bestanden, Exporteren en Uitleg.
 
 De server leest alleen (de map is read-only gemount) en rekent niets uit: dat doet je browser.
 Hij is beperkt tot 0,25 CPU en 128 MB, zodat hij de logger niet stoort.

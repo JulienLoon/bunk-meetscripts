@@ -38,8 +38,8 @@ class Handler(BaseHTTPRequestHandler):
         if pad in ("/", "/index.html"):
             with open(os.path.join(WEB, "index.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
-        if pad == "/chart.umd.min.js":
-            with open(os.path.join(WEB, "chart.umd.min.js"), "rb") as f:
+        if pad in ("/chart.umd.min.js", "/jszip.min.js"):
+            with open(os.path.join(WEB, pad[1:]), "rb") as f:
                 return self.send(200, f.read(), "text/javascript; charset=utf-8")
         if pad == "/healthz":
             return self.send(200, b"ok", "text/plain")

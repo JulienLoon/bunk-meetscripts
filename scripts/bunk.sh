@@ -27,7 +27,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/resultaten"
 LOGGER_IP="${LOGGER_IP:-10.1.1.10}"
 REMOTE_SCRIPTS="~/bunk-test/scripts"
-SSH="ssh -o ConnectTimeout=5 -o ServerAliveInterval=2 -o ServerAliveCountMax=3 -o BatchMode=yes"
+SSH="ssh -n -o ConnectTimeout=5 -o ServerAliveInterval=2 -o ServerAliveCountMax=3 -o BatchMode=yes"
 
 rood() { printf '\033[31m%s\033[0m\n' "$*"; }
 groen() { printf '\033[32m%s\033[0m\n' "$*"; }

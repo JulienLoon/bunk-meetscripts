@@ -5,3 +5,6 @@
 # Python
 __pycache__/
 *.pyc
+# Dashboard
+dashboard/.env
+dashboard/demo-resultaten/

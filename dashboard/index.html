@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bunk-testlab – resultaten</title>
+<style>
+  :root {
+    --bg:#f4f3ef; --card:#ffffff; --fg:#1d1c1a; --muted:#6d6b66; --line:#e4e1da; --soft:#f0eee9;
+    --accent:#2f6fde; --ok:#2e9e5b; --warn:#d9822b; --bad:#c94141;
+    --v0:#7a7a7a; --v1:#2f6fde; --v2:#5fa8f5; --v3:#2e9e5b; --v4:#d9822b; --v5:#9b5de5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --card:#21211f; --fg:#ecebe7; --muted:#a29f99; --line:#363532; --soft:#2a2a27;
+      --accent:#6c9cf0; --ok:#5cc086; --warn:#e9a25a; --bad:#e07070;
+      --v0:#a0a0a0; --v1:#6c9cf0; --v2:#9cc7f7; --v3:#5cc086; --v4:#e9a25a; --v5:#b98cf0; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line);
+    padding:14px clamp(16px,3vw,40px); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  .titel { display:flex; align-items:center; gap:12px; }
+  .logo { width:36px; height:36px; border-radius:10px; background:var(--accent); color:#fff; display:grid; place-items:center; font-weight:700; }
+  h1 { font-size:19px; font-weight:650; margin:0; }
+  h2 { font-size:15px; font-weight:600; margin:0; }
+  main { padding:20px clamp(16px,3vw,40px) 48px; display:grid; gap:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; min-width:0; }
+  .kop { display:flex; flex-wrap:wrap; gap:10px; align-items:baseline; justify-content:space-between; margin-bottom:12px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .knoppen { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, select, label.btn { font:inherit; font-size:14px; padding:7px 13px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button:hover, label.btn:hover, select:hover { border-color:var(--muted); }
+  .kpis { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .kpi .waarde { font-size:28px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:2px; }
+  .kpi .sub { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .rij { display:grid; gap:18px; grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr)); }
+  .rij3 { display:grid; gap:18px; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); }
+  .breed { display:grid; gap:18px; grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+  @media (max-width:1100px) { .breed { grid-template-columns:1fr; } }
+  .grafiek { position:relative; height:280px; }
+  .grafiek.hoog { height:340px; }
+  .tabel { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:13px; }
+  tr:last-child td { border-bottom:none; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .stip { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:8px; vertical-align:-1px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:99px; border:1px solid var(--line); background:var(--card); font-size:13px; cursor:pointer; user-select:none; }
+  .chip.uit { opacity:.4; text-decoration:line-through; }
+  .matrix { display:grid; grid-template-columns:auto repeat(2, minmax(100px,1fr)); gap:8px; align-items:stretch; }
+  .matrix .cel { border-radius:10px; padding:8px 12px; background:var(--soft); font-variant-numeric:tabular-nums; }
+  .matrix .cel b { font-size:18px; }
+  .matrix .cel.klaar { background:color-mix(in srgb, var(--ok) 20%, var(--card)); }
+  .matrix .cel.bezig { background:color-mix(in srgb, var(--warn) 20%, var(--card)); }
+  .matrix .cel.nvt { opacity:.45; }
+  .matrix .hoofd { color:var(--muted); font-size:13px; padding:4px 2px; align-self:center; }
+  .balk { height:6px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:12px; }
+  .balk > i { display:block; height:100%; background:var(--ok); }
+  details summary { cursor:pointer; list-style:none; }
+  details summary::-webkit-details-marker { display:none; }
+  details summary h2::before { content:"▸ "; color:var(--muted); }
+  details[open] summary h2::before { content:"▾ "; }
+  .viewer { display:grid; gap:14px; grid-template-columns:minmax(220px,300px) minmax(0,1fr); }
+  @media (max-width:900px) { .viewer { grid-template-columns:1fr; } }
+  .lijst { max-height:560px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:6px; }
+  .lijst details { margin:2px 0; }
+  .lijst summary { padding:4px 6px; border-radius:6px; font-size:13px; font-weight:600; }
+  .lijst summary::before { content:"▸ "; color:var(--muted); }
+  .lijst details[open] > summary::before { content:"▾ "; }
+  .bestand { display:block; width:100%; text-align:left; border:none; background:none; padding:4px 8px 4px 22px; border-radius:6px; font-size:13px; color:var(--fg); }
+  .bestand:hover { background:var(--soft); }
+  .bestand.actief { background:color-mix(in srgb, var(--accent) 16%, var(--card)); }
+  .bestand .grootte { color:var(--muted); float:right; }
+  pre#inhoud { margin:0; max-height:560px; overflow:auto; background:var(--soft); border-radius:10px; padding:12px 14px; font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre; }
+  .runknoppen { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+  .runknoppen button { font-size:12.5px; padding:4px 10px; }
+  #leeg { display:none; text-align:center; padding:40px 18px; }
+  code { font-size:12.5px; background:var(--soft); padding:1px 5px; border-radius:5px; }
+  .toggle { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="titel">
+    <div class="logo">B</div>
+    <div>
+      <h1>Bunk-testlab – resultaten</h1>
+      <div class="muted" id="bron">Laden…</div>
+    </div>
+  </div>
+  <div class="knoppen">
+    <label class="toggle" title="Elke 30 seconden opnieuw inlezen. Zet uit tijdens een run."><input type="checkbox" id="auto"> auto-verversen</label>
+    <button id="ververs">Verversen</button>
+    <label class="btn">Map kiezen<input id="map" type="file" webkitdirectory multiple hidden></label>
+  </div>
+</header>
+
+<main>
+  <div class="card" id="leeg">
+    <h2>Nog geen resultaten</h2>
+    <p class="muted">Op de logger verschijnen runs hier zodra <code>run-test.sh</code> een map in <code>resultaten/</code> heeft gemaakt.<br>Lokaal kun je met <b>Map kiezen</b> een gekopieerde map <code>resultaten</code> openen.</p>
+  </div>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card">
+    <div class="kop"><h2>Varianten tonen</h2><span class="muted">Klik om een variant aan of uit te zetten in alle grafieken en tabellen</span></div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <div class="breed">
+    <section class="card">
+      <div class="kop"><h2>Samenvatting per variant en scenario</h2><span class="muted">Gemiddeld over de herhalingen</span></div>
+      <div class="tabel" id="samenvatting"></div>
+    </section>
+    <section class="card">
+      <div class="kop"><h2>Voortgang testmatrix</h2><span class="muted" id="voortgangTekst"></span></div>
+      <div class="matrix" id="matrix"></div>
+      <div class="balk"><i id="voortgangBalk" style="width:0"></i></div>
+    </section>
+  </div>
+
+  <div class="rij3">
+    <section class="card"><div class="kop"><h2>S1 · dataverlies (RPO)</h2><span class="muted">seconden, lager is beter</span></div><div class="grafiek"><canvas id="gRpo"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>S1 · verloren blokken</h2><span class="muted">per run</span></div><div class="grafiek"><canvas id="gVerloren"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>S2 · langste bevriezing</h2><span class="muted">ms (logschaal), lager is beter</span></div><div class="grafiek"><canvas id="gFreeze"></canvas></div></section>
+  </div>
+
+  <div class="rij">
+    <section class="card"><div class="kop"><h2>Deelvraag 5 · detectietijd</h2><span class="muted">seconden tot de techniek zelf de uitval meldt</span></div><div class="grafiek"><canvas id="gDetectie"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>S2 · resync-tijd</h2><span class="muted">seconden tot de replica weer bij is</span></div><div class="grafiek"><canvas id="gResync"></canvas></div></section>
+  </div>
+
+  <section class="card">
+    <div class="kop">
+      <h2>Eén run in detail</h2>
+      <div class="knoppen"><span class="muted" id="runInfo"></span><select id="runKeuze"></select></div>
+    </div>
+    <div class="rij">
+      <div><div class="muted" style="margin-bottom:6px">Blokken per seconde (oranje = na de kill)</div><div class="grafiek hoog"><canvas id="gRunPerSec"></canvas></div></div>
+      <div><div class="muted" style="margin-bottom:6px">Bevestigde blokken opgeteld (stippellijn = kill)</div><div class="grafiek hoog"><canvas id="gRunCum"></canvas></div></div>
+    </div>
+    <div class="runknoppen" id="runBestanden"></div>
+  </section>
+
+  <div class="rij">
+    <section class="card"><div class="kop"><h2>Schrijfsnelheid tijdens de uitvaltests</h2><span class="muted">blokken van 4 KiB per seconde</span></div><div class="grafiek"><canvas id="gSnelheid"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>Resources</h2><span class="muted">CPU-gebruik (%) uit vmstat</span></div><div class="grafiek"><canvas id="gCpu"></canvas></div></section>
+  </div>
+
+  <div class="rij3">
+    <section class="card"><div class="kop"><h2>fio · IOPS 4k</h2><span class="muted">hoger is beter</span></div><div class="grafiek"><canvas id="gIops"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>fio · latency 4k (schrijven + fsync)</h2><span class="muted">ms per schrijfactie, gemiddeld en p99</span></div><div class="grafiek"><canvas id="gLat"></canvas></div></section>
+    <section class="card"><div class="kop"><h2>fio · doorvoer 1M</h2><span class="muted">MB/s, hoger is beter</span></div><div class="grafiek"><canvas id="gDoorvoer"></canvas></div></section>
+  </div>
+
+  <section class="card">
+    <details>
+      <summary><div class="kop" style="margin:0"><h2>Alle runs</h2><span class="muted" id="aantalRuns"></span></div></summary>
+      <div class="tabel" id="runs" style="margin-top:12px"></div>
+    </details>
+  </section>
+
+  <section class="card" id="sec-bestanden">
+    <div class="kop">
+      <h2>Bestanden bekijken</h2>
+      <div class="knoppen"><input id="zoek" type="search" placeholder="Zoeken, bijv. V1-S1 of fio" style="font:inherit;font-size:14px;padding:7px 11px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--fg);min-width:240px"></div>
+    </div>
+    <div class="viewer">
+      <div class="lijst" id="bestandLijst"></div>
+      <div>
+        <div class="kop" style="margin-bottom:8px"><b id="bestandNaam" style="font-size:14px;word-break:break-all">Kies links een bestand</b><span class="knoppen"><span class="muted" id="bestandInfo"></span><button id="download" disabled>Download</button></span></div>
+        <pre id="inhoud">Logs (bunk.log, logger.txt, writer.txt, status.log), verify.txt, analyse.txt, fio-JSON en resource-logs kun je hier openen.</pre>
+      </div>
+    </div>
+  </section>
+
+  <div class="rij">
+    <section class="card"><details><summary><div class="kop" style="margin:0"><h2>fio-bestanden</h2></div></summary><div class="tabel" id="fio" style="margin-top:12px"></div></details></section>
+    <section class="card"><details><summary><div class="kop" style="margin:0"><h2>Resource-logs</h2></div></summary><div class="tabel" id="res" style="margin-top:12px"></div></details></section>
+  </div>
+</main>
+
+<script src="chart.umd.min.js"></script>
+<script>
+"use strict";
+const VARIANTEN = ["V0", "V1", "V2", "V3", "V4", "V5"];
+const NAAM = { V0:"Lokale schijf", V1:"DRBD protocol C", V2:"DRBD protocol A", V3:"ZFS-replicatie", V4:"Ceph", V5:"Back-up" };
+const SCEN = { S1:"S1 · schrijfnode uit", S2:"S2 · replica uit" };
+const NVT = { "V0|S2": true, "V5|S1": true, "V5|S2": true };   // niet via run-test.sh
+const HERHALINGEN = 3;
+const RUN_RE = /^(V\d+)-(S\d+)-r(\d+)$/;
+
+let bronnen = {}, actiefBestand = null;
+let alleRuns = [], fioData = [], resData = [], grafieken = {}, uit = new Set(), timer = null;
+
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const vKleur = v => css("--" + String(v).toLowerCase()) || css("--accent");
+const fmt = (x, d = 0) => (x === null || x === undefined || !isFinite(x)) ? "–" : x.toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d });
+const gem = a => { const b = a.filter(x => x !== null && x !== undefined && isFinite(x)); return b.length ? b.reduce((s, x) => s + x, 0) / b.length : null; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const runs = () => alleRuns.filter(r => !uit.has(r.v));
+const label = v => `${v} ${NAAM[v] || ""}`;
+
+/* ---------- inlezen ---------- */
+async function vanServer() {
+  try {
+    const r = await fetch("api/files", { cache: "no-store" });
+    if (!r.ok) return null;
+    const b = {};
+    for (const p of await r.json()) b[p] = () => fetch("data/" + p.split("/").map(encodeURIComponent).join("/"), { cache: "no-store" }).then(x => x.text());
+    return b;
+  } catch (e) { return null; }
+}
+
+function parseAcks(tekst) {
+  const seq = [], t = [];
+  for (const regel of tekst.split("\n")) {
+    const i = regel.indexOf(",");
+    if (i < 0) continue;
+    const a = Number(regel.slice(0, i)), b = Number(regel.slice(i + 1));
+    if (isFinite(a) && isFinite(b)) { seq.push(a); t.push(b); }
+  }
+  return { seq, t };
+}
+
+function analyseerRun(r, seq, t) {
+  const n = seq.length;
+  r.n = n;
+  if (!n) return;
+  r.t0 = t[0]; r.tEind = t[n - 1]; r.laatste = seq[n - 1]; r.duur = r.tEind - r.t0;
+  r.snelheid = r.duur > 0 ? n / r.duur : null;
+  let gat = 0;
+  for (let i = 1; i < n; i++) { const g = t[i] - t[i - 1]; if (g > gat) gat = g; }
+  r.maxGatMs = gat * 1000;
+  const per = new Array(Math.floor(r.duur) + 1).fill(0);
+  for (const x of t) per[Math.floor(x - r.t0)]++;
+  r.perSec = per;
+  const stap = Math.max(1, Math.floor(n / 400)), cum = [];
+  for (let i = 0; i < n; i += stap) cum.push({ x: t[i] - r.t0, y: i + 1 });
+  cum.push({ x: r.duur, y: n });
+  r.cum = cum;
+  if (r.kill) r.naKill = t.filter(x => x > r.kill).length;
+  if (r.aanwezig !== null) {
+    const a = r.aanwezig;
+    if (a >= r.laatste) { r.verloren = 0; r.rpo = 0; }
+    else if (a < 0 || a >= n) { r.verloren = r.laatste + 1; r.rpo = r.duur; }
+    else { r.verloren = r.laatste - a; r.rpo = r.tEind - t[a]; }
+  }
+}
+
+// Deelvraag 5: hoe lang na de kill meldt de techniek zelf dat er iets mis is?
+// We vergelijken alleen de toestand (DRBD: cs/ro/ds, Ceph: HEALTH_*), niet de tellers.
+function statusSleutel(v, tekst) {
+  if (v === "V1" || v === "V2") { const m = tekst.match(/\b(cs|ro|ds):\S+/g); return m ? m.join(" ") : null; }
+  if (v === "V4") { const m = tekst.match(/HEALTH_\w+/); return m ? m[0] : null; }
+  return null;   // ZFS en lokale schijf melden zelf geen uitval
+}
+function detectie(r) {
+  if (!r.kill) return null;
+  let voor = null;
+  for (const regel of r.statusTekst.split("\n")) {
+    const i = regel.indexOf(" "); if (i < 0) continue;
+    const ts = parseFloat(regel.slice(0, i)), sl = statusSleutel(r.v, regel.slice(i + 1));
+    if (!isFinite(ts) || sl === null) continue;
+    if (ts <= r.kill) voor = sl;
+    else if (voor !== null && sl !== voor) return ts - r.kill;
+  }
+  return null;
+}
+
+function parseFio(tekst, pad) {
+  const j = JSON.parse(tekst.slice(tekst.indexOf("{")));
+  const job = naam => (j.jobs || []).find(x => x.jobname === naam)?.write;
+  const lat = job("latency-4k"), iops = job("iops-4k"), dv = job("doorvoer-1m");
+  const naam = pad.split("/").pop();
+  const v = (naam.match(/V\d+/) || [null])[0];
+  const sync = (j.jobs || []).find(x => x.jobname === "latency-4k")?.sync;
+  const p99w = lat?.clat_ns?.percentile?.["99.000000"];
+  const p99s = sync?.lat_ns?.percentile?.["99.000000"] ?? 0;
+  const syncGem = sync?.lat_ns?.mean ?? 0;
+  return { pad, naam, v,
+    latGem: lat?.lat_ns ? (lat.lat_ns.mean + syncGem) / 1e6 : null,
+    latP99: p99w ? (p99w + p99s) / 1e6 : null,
+    metSync: !!sync,
+    iops: iops ? iops.iops : null,
+    mbs: dv ? dv.bw / 1024 : null };
+}
+
+function parseRes(tekst, pad) {
+  const regels = tekst.split("\n");
+  const kopI = regels.findIndex(l => /\bus\b/.test(l) && /\bid\b/.test(l));
+  const naam = pad.split("/").pop(), v = (naam.match(/V\d+/) || [null])[0];
+  if (kopI < 0) return { pad, naam, v, fout: true };
+  const kop = regels[kopI].trim().split(/\s+/), col = n => kop.indexOf(n);
+  const bezet = [], wa = [], vrij = [];
+  let eerste = true;   // de eerste regel van vmstat is een gemiddelde sinds het opstarten: overslaan
+  for (const l of regels.slice(kopI + 1)) {
+    const d = l.trim().split(/\s+/);
+    if (d.length < col("id") + 1 || !/^\d+$/.test(d[0])) continue;
+    if (eerste) { eerste = false; continue; }
+    bezet.push(100 - Number(d[col("id")])); wa.push(Number(d[col("wa")])); vrij.push(Number(d[col("free")]) / 1024);
+  }
+  return { pad, naam, v, metingen: bezet.length, cpuGem: gem(bezet), cpuMax: bezet.length ? Math.max(...bezet) : null, waGem: gem(wa), vrijMin: vrij.length ? Math.min(...vrij) : null };
+}
+
+async function inlezen(b) {
+  bronnen = b;
+  alleRuns = []; fioData = []; resData = [];
+  const perRun = {};
+  for (const pad of Object.keys(b)) {
+    const delen = pad.split("/"), naam = delen[delen.length - 1];
+    const runDeel = delen.slice(0, -1).reverse().find(d => RUN_RE.test(d));
+    if (runDeel) (perRun[runDeel] ??= {})[naam] = pad;
+    if (/^fio-.+\.json$/.test(naam)) { try { fioData.push(parseFio(await b[pad](), pad)); } catch (e) { fioData.push({ pad, naam, fout: true }); } }
+    if (/^res-.+\.log$/.test(naam)) resData.push(parseRes(await b[pad](), pad));
+  }
+  for (const [naam, f] of Object.entries(perRun)) {
+    if (!f["acks.csv"]) continue;
+    const [, v, s, h] = naam.match(RUN_RE);
+    const r = { naam, v, s, h: Number(h), kill: null, aanwezig: null, bestanden: Object.values(f).sort() };
+    if (f["kill-tijd.txt"]) { const k = parseFloat(await b[f["kill-tijd.txt"]]()); if (isFinite(k)) r.kill = k; }
+    for (const [bestand, veld] of [["resync-s.txt", "resync"], ["failover-s.txt", "failover"]])
+      if (f[bestand]) { const x = parseFloat(await b[f[bestand]]()); if (isFinite(x)) r[veld] = x; }
+    if (f["status.log"]) r.statusTekst = await b[f["status.log"]]();
+    if (f["verify.txt"]) { const m = (await b[f["verify.txt"]]()).match(/laatst aanwezig:\s*(-?\d+)/); if (m) r.aanwezig = Number(m[1]); }
+    const { seq, t } = parseAcks(await b[f["acks.csv"]]());
+    analyseerRun(r, seq, t);
+    if (r.statusTekst !== undefined) { r.detectie = detectie(r); delete r.statusTekst; }
+    alleRuns.push(r);
+  }
+  alleRuns.sort((a, c) => a.v.localeCompare(c.v) || a.s.localeCompare(c.s) || a.h - c.h);
+  fioData.sort((a, c) => a.naam.localeCompare(c.naam));
+  resData.sort((a, c) => a.naam.localeCompare(c.naam));
+  $("leeg").style.display = alleRuns.length || fioData.length || resData.length ? "none" : "block";
+  allesTekenen();
+}
+
+/* ---------- tekenen ---------- */
+function allesTekenen() {
+  tekenChips(); tekenKpis(); tekenSamenvatting(); tekenMatrix();
+  tekenS1(); tekenFreeze(); tekenHerstel(); tekenSnelheid(); vulRunKeuze();
+  tekenFio(); tekenRes(); tekenRunsTabel(); tekenBestanden();
+}
+
+/* ---------- bestanden bekijken ---------- */
+const MAX_REGELS = 3000;
+function tekenBestanden() {
+  const zoek = $("zoek").value.trim().toLowerCase();
+  const groepen = {};
+  for (const p of Object.keys(bronnen).sort()) {
+    if (zoek && !p.toLowerCase().includes(zoek)) continue;
+    const delen = p.split("/"), map = delen.length > 1 ? delen.slice(0, -1).join("/") : "(hoofdmap)";
+    (groepen[map] ??= []).push(p);
+  }
+  const mappen = Object.keys(groepen);
+  $("bestandLijst").innerHTML = mappen.length ? mappen.map(m =>
+    `<details ${zoek || mappen.length <= 3 || (actiefBestand || "").startsWith(m + "/") ? "open" : ""}><summary>${esc(m)} <span class="muted">(${groepen[m].length})</span></summary>` +
+    groepen[m].map(p => `<button class="bestand ${p === actiefBestand ? "actief" : ""}" data-pad="${esc(p)}">${esc(p.split("/").pop())}</button>`).join("") + `</details>`).join("")
+    : `<div class="muted" style="padding:8px">Geen bestanden${zoek ? " gevonden" : ""}.</div>`;
+  for (const k of document.querySelectorAll(".bestand")) k.onclick = () => openBestand(k.dataset.pad);
+}
+
+async function openBestand(pad) {
+  if (!bronnen[pad]) return;
+  actiefBestand = pad;
+  for (const k of document.querySelectorAll(".bestand")) k.classList.toggle("actief", k.dataset.pad === pad);
+  $("bestandNaam").textContent = pad;
+  $("inhoud").textContent = "Laden…";
+  let tekst = await bronnen[pad]();
+  const ruw = tekst;
+  if (pad.endsWith(".json")) { try { tekst = JSON.stringify(JSON.parse(tekst.slice(tekst.indexOf("{"))), null, 2); } catch (e) {} }
+  const regels = tekst.split("\n");
+  $("bestandInfo").textContent = `${fmt(regels.length)} regels · ${fmt(ruw.length / 1024, 1)} KB` + (regels.length > MAX_REGELS ? ` · eerste ${fmt(MAX_REGELS)} getoond` : "");
+  $("inhoud").textContent = regels.length > MAX_REGELS ? regels.slice(0, MAX_REGELS).join("\n") + `\n\n… nog ${fmt(regels.length - MAX_REGELS)} regels (gebruik Download voor alles)` : tekst;
+  $("inhoud").scrollTop = 0;
+  const knop = $("download"); knop.disabled = false;
+  knop.onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([ruw], { type: "text/plain" })); a.download = pad.split("/").pop(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+}
+
+function toonBestand(pad) {
+  $("zoek").value = "";
+  actiefBestand = pad;
+  tekenBestanden();
+  openBestand(pad);
+  $("sec-bestanden").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function tekenChips() {
+  const aanwezig = new Set([...alleRuns.map(r => r.v), ...fioData.map(f => f.v), ...resData.map(r => r.v)].filter(Boolean));
+  $("chips").innerHTML = VARIANTEN.filter(v => aanwezig.has(v)).map(v =>
+    `<span class="chip ${uit.has(v) ? "uit" : ""}" data-v="${v}"><span class="stip" style="background:${vKleur(v)};margin:0"></span>${esc(label(v))}</span>`).join("")
+    || `<span class="muted">Nog geen varianten.</span>`;
+  for (const c of document.querySelectorAll(".chip")) c.onclick = () => { const v = c.dataset.v; uit.has(v) ? uit.delete(v) : uit.add(v); allesTekenen(); };
+}
+
+function kpi(titel, waarde, sub, kleur = "") {
+  return `<div class="kpi"><div class="muted">${titel}</div><div class="waarde ${kleur}">${waarde}</div><div class="sub">${sub}</div></div>`;
+}
+
+function matrixCellen() {
+  const cellen = {};
+  for (const v of VARIANTEN) for (const s of ["S1", "S2"]) if (!NVT[v + "|" + s] && !uit.has(v)) cellen[v + "|" + s] = 0;
+  for (const r of runs()) if ((r.v + "|" + r.s) in cellen) cellen[r.v + "|" + r.s]++;
+  return cellen;
+}
+
+function tekenKpis() {
+  const rs = runs();
+  const s1 = rs.filter(r => r.s === "S1" && r.rpo !== undefined);
+  const s2 = rs.filter(r => r.s === "S2" && isFinite(r.maxGatMs));
+  const nul = s1.filter(r => r.verloren === 0).length;
+  const perV = {};
+  for (const r of rs) if (r.v !== "V0" && isFinite(r.snelheid)) (perV[r.v] ??= []).push(r.snelheid);
+  const snel = Object.entries(perV).map(([v, a]) => [v, gem(a)]).sort((a, b) => b[1] - a[1])[0];
+  const maxFreeze = s2.length ? s2.reduce((a, b) => (b.maxGatMs > a.maxGatMs ? b : a)) : null;
+  const maxRpo = s1.length ? s1.reduce((a, b) => (b.rpo > a.rpo ? b : a)) : null;
+  const c = matrixCellen(), totaal = Object.keys(c).length * HERHALINGEN;
+  const klaar = Object.values(c).reduce((s, x) => s + Math.min(x, HERHALINGEN), 0);
+  $("kpis").innerHTML =
+    kpi("Runs gedaan", fmt(rs.length), `${fmt(klaar)} van ${fmt(totaal)} geplande runs`) +
+    kpi("S1 zonder dataverlies", s1.length ? `${nul}/${s1.length}` : "–", "runs met verify.txt", s1.length ? (nul === s1.length ? "ok" : "warn") : "") +
+    kpi("Hoogste RPO", maxRpo ? fmt(maxRpo.rpo, 2) + " s" : "–", maxRpo ? `${esc(maxRpo.naam)} · ${esc(NAAM[maxRpo.v] || "")}` : "nog geen S1 met verify.txt") +
+    kpi("Langste bevriezing S2", maxFreeze ? fmt(maxFreeze.maxGatMs / 1000, 1) + " s" : "–", maxFreeze ? `${esc(maxFreeze.naam)} · ${esc(NAAM[maxFreeze.v] || "")}` : "nog geen S2-runs") +
+    kpi("Snelste replicatie", snel ? esc(NAAM[snel[0]] || snel[0]) : "–", snel ? `${fmt(snel[1])} blokken/s in de uitvaltests` : "uit de uitvaltests") +
+    kpi("fio / resource-logs", `${fioData.filter(f => !uit.has(f.v)).length} / ${resData.filter(r => !uit.has(r.v)).length}`, "bestanden gevonden");
+}
+
+function tekenMatrix() {
+  const c = matrixCellen();
+  let html = `<div class="hoofd"></div><div class="hoofd">S1 · schrijfnode uit</div><div class="hoofd">S2 · replica uit</div>`;
+  for (const v of VARIANTEN.filter(v => !uit.has(v))) {
+    html += `<div class="hoofd" style="color:var(--fg)"><span class="stip" style="background:${vKleur(v)}"></span>${esc(label(v))}</div>`;
+    for (const s of ["S1", "S2"]) {
+      const k = v + "|" + s;
+      if (NVT[k]) { html += `<div class="cel nvt"><span class="muted">n.v.t.</span></div>`; continue; }
+      const n = c[k] || 0, cls = n >= HERHALINGEN ? "klaar" : (n > 0 ? "bezig" : "");
+      html += `<div class="cel ${cls}"><b>${n}</b><span class="muted"> / ${HERHALINGEN}</span></div>`;
+    }
+  }
+  $("matrix").innerHTML = html;
+  const totaal = Object.keys(c).length * HERHALINGEN, klaar = Object.values(c).reduce((s, x) => s + Math.min(x, HERHALINGEN), 0);
+  $("voortgangTekst").textContent = `${klaar} van ${totaal} runs (${totaal ? Math.round(klaar / totaal * 100) : 0}%)`;
+  $("voortgangBalk").style.width = (totaal ? klaar / totaal * 100 : 0) + "%";
+}
+
+function tekenSamenvatting() {
+  const groepen = {};
+  for (const r of runs()) (groepen[r.v + "|" + r.s] ??= []).push(r);
+  if (!Object.keys(groepen).length) { $("samenvatting").innerHTML = `<div class="muted">Nog geen runs.</div>`; return; }
+  let html = `<table><tr><th>Variant</th><th>Scenario</th><th class="num">Runs</th><th class="num">Verloren blokken</th><th class="num">RPO (s)</th><th class="num">Bevriezing (ms)</th><th class="num">Detectie (s)</th><th class="num">Resync (s)</th><th class="num">Blokken/s</th></tr>`;
+  for (const [k, rs] of Object.entries(groepen)) {
+    const [v, s] = k.split("|");
+    const verl = rs.filter(r => r.verloren !== undefined).map(r => r.verloren);
+    const bereik = verl.length ? (Math.min(...verl) === Math.max(...verl) ? fmt(verl[0]) : `${fmt(Math.min(...verl))}–${fmt(Math.max(...verl))}`) : (s === "S1" ? '<span class="muted">geen verify.txt</span>' : "–");
+    const cls = verl.length ? (Math.max(...verl) === 0 ? "ok" : "warn") : "";
+    html += `<tr><td><span class="stip" style="background:${vKleur(v)}"></span>${esc(label(v))}</td><td>${esc(SCEN[s] || s)}</td><td class="num">${rs.length}</td><td class="num ${cls}">${bereik}</td><td class="num">${fmt(gem(rs.map(r => r.rpo)), 3)}</td><td class="num">${fmt(gem(rs.map(r => r.maxGatMs)))}</td><td class="num">${fmt(gem(rs.map(r => r.detectie)), 1)}</td><td class="num">${fmt(gem(rs.map(r => r.resync)))}</td><td class="num">${fmt(gem(rs.map(r => r.snelheid)))}</td></tr>`;
+  }
+  $("samenvatting").innerHTML = html + "</table>";
+}
+
+function as(extra = {}) { return Object.assign({ ticks: { color: css("--muted") }, grid: { color: css("--line") }, border: { display: false } }, extra); }
+
+function opties({ legenda = false, x = {}, y = {} } = {}) {
+  return { responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+    plugins: { legend: { display: legenda, labels: { color: css("--fg"), boxWidth: 12 } }, tooltip: { mode: "index", intersect: false } },
+    scales: { x: as({ grid: { display: false }, ...x }), y: as({ beginAtZero: true, ...y }) } };
+}
+
+function grafiek(id, config) {
+  grafieken[id]?.destroy();
+  delete grafieken[id];
+  if (!config || !window.Chart) return;
+  grafieken[id] = new Chart($(id), config);
+}
+
+function perVariant(lijst, veld) {
+  const vs = VARIANTEN.filter(v => lijst.some(x => x.v === v && x[veld] !== undefined && x[veld] !== null && isFinite(x[veld])));
+  return { vs, data: vs.map(v => gem(lijst.filter(x => x.v === v).map(x => x[veld]))) };
+}
+
+function tekenS1() {
+  const s1 = runs().filter(r => r.s === "S1");
+  const a = perVariant(s1, "rpo");
+  grafiek("gRpo", { type: "bar", data: { labels: a.vs.map(label), datasets: [{ label: "RPO (s)", data: a.data, backgroundColor: a.vs.map(vKleur), borderRadius: 6 }] }, options: opties() });
+  const met = s1.filter(r => r.verloren !== undefined);
+  grafiek("gVerloren", { type: "bar", data: { labels: met.map(r => r.naam), datasets: [{ label: "Verloren blokken", data: met.map(r => r.verloren), backgroundColor: met.map(r => vKleur(r.v)), borderRadius: 4 }] }, options: opties() });
+}
+
+function tekenFreeze() {
+  const a = perVariant(runs().filter(r => r.s === "S2"), "maxGatMs");
+  grafiek("gFreeze", { type: "bar", data: { labels: a.vs.map(label), datasets: [{ label: "Bevriezing (ms)", data: a.data, backgroundColor: a.vs.map(vKleur), borderRadius: 6 }] },
+    options: opties({ y: { type: "logarithmic", beginAtZero: false } }) });
+}
+
+function tekenHerstel() {
+  const vs = VARIANTEN.filter(v => runs().some(r => r.v === v && isFinite(r.detectie)));
+  const ds = ["S1", "S2"].map((s, i) => ({ label: SCEN[s], data: vs.map(v => gem(runs().filter(r => r.v === v && r.s === s).map(r => r.detectie))),
+    backgroundColor: vs.map(v => i ? vKleur(v) + "88" : vKleur(v)), borderRadius: 6 }));
+  grafiek("gDetectie", { type: "bar", data: { labels: vs.map(label), datasets: ds }, options: opties({ legenda: true }) });
+  const a = perVariant(runs().filter(r => r.s === "S2"), "resync");
+  grafiek("gResync", { type: "bar", data: { labels: a.vs.map(label), datasets: [{ label: "Resync (s)", data: a.data, backgroundColor: a.vs.map(vKleur), borderRadius: 6 }] }, options: opties() });
+}
+
+function tekenSnelheid() {
+  const vs = VARIANTEN.filter(v => runs().some(r => r.v === v));
+  const ds = ["S1", "S2"].map((s, i) => ({ label: SCEN[s], data: vs.map(v => gem(runs().filter(r => r.v === v && r.s === s).map(r => r.snelheid))),
+    backgroundColor: vs.map(v => i ? vKleur(v) + "88" : vKleur(v)), borderRadius: 6 }));
+  grafiek("gSnelheid", { type: "bar", data: { labels: vs.map(label), datasets: ds }, options: opties({ legenda: true }) });
+}
+
+function vulRunKeuze() {
+  const sel = $("runKeuze"), oud = sel.value;
+  sel.innerHTML = runs().map(r => `<option value="${esc(r.naam)}">${esc(r.naam)} · ${esc(NAAM[r.v] || "")}</option>`).join("");
+  if (runs().some(r => r.naam === oud)) sel.value = oud;
+  tekenRun();
+}
+
+function tekenRun() {
+  const r = runs().find(x => x.naam === $("runKeuze").value);
+  if (!r || !r.perSec) { $("runBestanden").innerHTML = ""; grafiek("gRunPerSec", null); grafiek("gRunCum", null); $("runInfo").textContent = ""; return; }
+  const killSec = r.kill ? r.kill - r.t0 : null;
+  const info = [`${fmt(r.n)} blokken`, `${fmt(r.duur, 1)} s`];
+  if (r.verloren !== undefined) info.push(`${fmt(r.verloren)} verloren, RPO ${fmt(r.rpo, 3)} s`);
+  info.push(`bevriezing ${fmt(r.maxGatMs)} ms`);
+  $("runInfo").textContent = info.join(" · ");
+  $("runBestanden").innerHTML = (r.bestanden || []).map(p => `<button data-open="${esc(p)}">${esc(p.split("/").pop())}</button>`).join("");
+  for (const k of document.querySelectorAll("[data-open]")) k.onclick = () => toonBestand(k.dataset.open);
+  const kl = vKleur(r.v), warn = css("--warn");
+  grafiek("gRunPerSec", { type: "bar", data: { labels: r.perSec.map((_, i) => i), datasets: [{ label: "Blokken per seconde", data: r.perSec,
+    backgroundColor: r.perSec.map((_, i) => killSec !== null && i >= Math.floor(killSec) ? warn : kl), borderRadius: 2 }] },
+    options: opties({ x: { ticks: { color: css("--muted"), maxTicksLimit: 15 }, title: { display: true, text: "seconde", color: css("--muted") } } }) });
+  const ds = [{ label: "Bevestigd", data: r.cum, borderColor: kl, backgroundColor: kl + "22", fill: true, pointRadius: 0, tension: 0 }];
+  if (killSec !== null) ds.push({ label: "Kill", data: [{ x: killSec, y: 0 }, { x: killSec, y: r.n }], borderColor: warn, borderDash: [6, 4], pointRadius: 0 });
+  const o = opties({ legenda: true, x: { type: "linear", grid: { color: css("--line") }, title: { display: true, text: "seconde", color: css("--muted") } } });
+  o.plugins.tooltip = { intersect: false };
+  grafiek("gRunCum", { type: "line", data: { datasets: ds }, options: o });
+}
+
+function tekenFio() {
+  const f = fioData.filter(x => !x.fout && !uit.has(x.v));
+  const lab = f.map(x => x.v ? label(x.v) : x.naam), kl = f.map(x => x.v ? vKleur(x.v) : css("--accent"));
+  grafiek("gIops", { type: "bar", data: { labels: lab, datasets: [{ label: "IOPS", data: f.map(x => x.iops), backgroundColor: kl, borderRadius: 6 }] }, options: opties() });
+  grafiek("gLat", { type: "bar", data: { labels: lab, datasets: [
+    { label: "gemiddeld", data: f.map(x => x.latGem), backgroundColor: kl, borderRadius: 6 },
+    { label: "p99", data: f.map(x => x.latP99), backgroundColor: kl.map(k => k + "77"), borderRadius: 6 }] }, options: opties({ legenda: true }) });
+  grafiek("gDoorvoer", { type: "bar", data: { labels: lab, datasets: [{ label: "MB/s", data: f.map(x => x.mbs), backgroundColor: kl, borderRadius: 6 }] }, options: opties() });
+  if (!fioData.length) { $("fio").innerHTML = `<div class="muted">Nog geen fio-resultaten. Zie de README voor <code>--output-format=json</code>.</div>`; return; }
+  let html = `<table><tr><th>Bestand</th><th class="num">Latency gem. (ms)</th><th class="num">Latency p99 (ms)</th><th>fsync meegeteld</th><th class="num">IOPS 4k</th><th class="num">Doorvoer (MB/s)</th></tr>`;
+  for (const x of fioData) html += x.fout ? `<tr><td>${esc(x.naam)}</td><td colspan="5" class="bad">kon niet lezen</td></tr>`
+    : `<tr><td>${esc(x.naam)}</td><td class="num">${fmt(x.latGem, 2)}</td><td class="num">${fmt(x.latP99, 2)}</td><td>${x.metSync ? "ja" : '<span class="warn">nee</span>'}</td><td class="num">${fmt(x.iops)}</td><td class="num">${fmt(x.mbs, 1)}</td></tr>`;
+  $("fio").innerHTML = html + "</table>";
+}
+
+function tekenRes() {
+  const r = resData.filter(x => !x.fout && !uit.has(x.v));
+  const kl = r.map(x => x.v ? vKleur(x.v) : css("--accent"));
+  grafiek("gCpu", { type: "bar", data: { labels: r.map(x => x.naam.replace(/^res-|\.log$/g, "")), datasets: [
+    { label: "CPU gemiddeld (%)", data: r.map(x => x.cpuGem), backgroundColor: kl, borderRadius: 6 },
+    { label: "CPU max (%)", data: r.map(x => x.cpuMax), backgroundColor: kl.map(k => k + "66"), borderRadius: 6 }] },
+    options: opties({ legenda: true, y: { max: 100 } }) });
+  if (!resData.length) { $("res").innerHTML = `<div class="muted">Nog geen resource-logs van <code>resources.sh</code>.</div>`; return; }
+  let html = `<table><tr><th>Bestand</th><th class="num">Metingen</th><th class="num">CPU gem. (%)</th><th class="num">CPU max (%)</th><th class="num">Wacht op schijf (%)</th><th class="num">Vrij geheugen min (MB)</th></tr>`;
+  for (const x of resData) html += x.fout ? `<tr><td>${esc(x.naam)}</td><td colspan="5" class="bad">geen vmstat-kop gevonden</td></tr>`
+    : `<tr><td>${esc(x.naam)}</td><td class="num">${x.metingen}</td><td class="num">${fmt(x.cpuGem, 1)}</td><td class="num">${fmt(x.cpuMax)}</td><td class="num">${fmt(x.waGem, 1)}</td><td class="num">${fmt(x.vrijMin)}</td></tr>`;
+  $("res").innerHTML = html + "</table>";
+}
+
+function tekenRunsTabel() {
+  const rs = runs();
+  $("aantalRuns").textContent = `${rs.length} runs`;
+  if (!rs.length) { $("runs").innerHTML = `<div class="muted">Nog geen runs.</div>`; return; }
+  let html = `<table><tr><th>Run</th><th>Variant</th><th class="num">Bevestigd</th><th class="num">Laatste nr.</th><th class="num">Aanwezig</th><th class="num">Verloren</th><th class="num">RPO (s)</th><th class="num">Duur (s)</th><th class="num">Blokken/s</th><th class="num">Bevriezing (ms)</th><th class="num">Na kill</th><th class="num">Failover (s)</th><th class="num">Detectie (s)</th><th class="num">Resync (s)</th></tr>`;
+  for (const r of rs) {
+    const cls = r.verloren === undefined ? "" : (r.verloren === 0 ? "ok" : "warn");
+    html += `<tr><td><a href="#" data-run="${esc(r.naam)}" style="color:inherit">${esc(r.naam)}</a></td><td><span class="stip" style="background:${vKleur(r.v)}"></span>${esc(NAAM[r.v] || r.v)}</td><td class="num">${fmt(r.n)}</td><td class="num">${fmt(r.laatste)}</td><td class="num">${r.aanwezig === null ? '<span class="muted">–</span>' : fmt(r.aanwezig)}</td><td class="num ${cls}">${fmt(r.verloren)}</td><td class="num">${fmt(r.rpo, 3)}</td><td class="num">${fmt(r.duur, 1)}</td><td class="num">${fmt(r.snelheid)}</td><td class="num">${fmt(r.maxGatMs)}</td><td class="num">${r.kill ? fmt(r.naKill) : "–"}</td><td class="num">${fmt(r.failover)}</td><td class="num">${fmt(r.detectie, 1)}</td><td class="num">${fmt(r.resync)}</td></tr>`;
+  }
+  $("runs").innerHTML = html + "</table>";
+  for (const a of document.querySelectorAll("[data-run]")) a.onclick = e => { e.preventDefault(); $("runKeuze").value = a.dataset.run; tekenRun(); $("runKeuze").scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+
+/* ---------- start ---------- */
+async function start() {
+  const b = await vanServer();
+  if (b) { $("bron").textContent = `Live uit de map resultaten · bijgewerkt ${new Date().toLocaleTimeString("nl-NL")}`; await inlezen(b); }
+  else { $("bron").textContent = "Geen server gevonden: kies een map resultaten om te bekijken."; await inlezen({}); }
+}
+
+$("ververs").onclick = start;
+$("zoek").oninput = tekenBestanden;
+$("runKeuze").onchange = tekenRun;
+$("auto").onchange = e => { clearInterval(timer); if (e.target.checked) timer = setInterval(start, 30000); };
+$("map").onchange = async e => {
+  const b = {};
+  for (const f of e.target.files) b[f.webkitRelativePath || f.name] = () => f.text();
+  $("bron").textContent = `Uit gekozen map · ${e.target.files.length} bestanden`;
+  await inlezen(b);
+};
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", allesTekenen);
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Lokaal testen (alleen het dashboard, met demodata):
+#   RESULTATEN=./demo-resultaten docker compose up --build
+# Op de logger (dashboard + Cloudflare-tunnel, echte resultaten):
+#   docker compose --profile tunnel up -d --build
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ${RESULTATEN:-../scripts/resultaten}:/data:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Klein houden: de logger meet tijden en moet tijdens een test rustig blijven.
+    cpus: 0.25
+    mem_limit: 128m
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}  # zet je token in .env
+    depends_on: [dashboard]
+    cpus: 0.25
+    mem_limit: 128m

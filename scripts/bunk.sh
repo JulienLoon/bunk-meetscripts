@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# bunk.sh – één script voor de hele test, draait op de logger-VM.
+#
+#   bunk.sh test <variant> <scenario> <herhaling>   volledige uitvaltest
+#   bunk.sh fio <variant>                           snelheid (fio) + CPU/geheugen
+#   bunk.sh verify <run-map> <node> <apparaat>      alleen verify opnieuw doen
+#   bunk.sh overzicht                               welke runs zijn al gedaan
+#
+# Voorbeelden:
+#   bunk.sh test V1 S1 1     DRBD protocol C, schrijfnode valt uit, herhaling 1
+#   bunk.sh test V4 S2 3     Ceph, replica valt uit, herhaling 3
+#   bunk.sh fio V3           fio op ZFS, met resource-log op node1 en node2
+#
+# Wat "test" doet, in deze volgorde:
+#   1. statuslog.sh starten op de node die blijft staan (deelvraag 5)
+#   2. run-test.sh: schrijven, node hard uit, acks opslaan
+#   3. S1: failover op de overlevende node (vraagt eerst om bevestiging)
+#      en verify.py, uitvoer naar verify.txt
+#   4. jou vragen de uitgezette node weer te starten in Educloud, wachten
+#      tot hij terug is en (bij S2) meten hoe lang de resync duurt
+#   5. statuslog ophalen, analyse.py draaien, alles in resultaten/<run>/
+# Alles wat het doet staat ook in resultaten/<run>/bunk.log.
+set -uo pipefail
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+RES="$DIR/resultaten"
+LOGGER_IP="${LOGGER_IP:-10.1.1.10}"
+REMOTE_SCRIPTS="~/bunk-test/scripts"
+SSH="ssh -o ConnectTimeout=5 -o ServerAliveInterval=2 -o ServerAliveCountMax=3 -o BatchMode=yes"
+
+rood() { printf '\033[31m%s\033[0m\n' "$*"; }
+groen() { printf '\033[32m%s\033[0m\n' "$*"; }
+stap() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
+fout() { rood "FOUT: $*"; exit 1; }
+vraag() { local a; read -r -p "$1 [j/N] " a; [[ "$a" =~ ^[jJyY]$ ]]; }
+
+# ---------- instellingen per variant (uit het testdocument) ----------
+variant() {
+  WRITER=node1; REPLICA=node2; FAILOVER=""; RESYNC=""; RESYNC_OP=overlevende; HERSTEL=""
+  case "$1" in
+    V0) NAAM="Lokale schijf"; DEV=/dev/vdb; VDEV=/dev/vdb; REPLICA=node1; STATUS=""
+        HERSTEL="Niets: lokale schijf." ;;
+    V1|V2)
+        [ "$1" = V1 ] && NAAM="DRBD protocol C" || NAAM="DRBD protocol A"
+        DEV=/dev/drbd0; VDEV=/dev/drbd0; STATUS=drbd
+        FAILOVER="sudo drbdadm primary --force r0"
+        RESYNC="grep -q 'ds:UpToDate/UpToDate' /proc/drbd"
+        HERSTEL="Op node1: drbdadm up r0; drbdadm disconnect r0; drbdadm secondary r0; drbdadm connect --discard-my-data r0. Op node2: drbdadm connect r0. Na de resync: node2 secondary, node1 primary." ;;
+    V3) NAAM="ZFS-replicatie"; DEV=/dev/zvol/tank/test; VDEV=/dev/zvol/tank/test; STATUS=zfs
+        RESYNC_OP=terug   # nieuwe snapshot moet op de teruggekomen node staan
+        RESYNC="[ \"\$(sudo zfs list -Hp -t snapshot -d 1 -o creation -s creation tank/test | tail -1)\" -ge __TERUG__ ]"
+        HERSTEL="Op node2: zfs destroy -r tank/test, daarna op node1 opnieuw: syncoid tank/test root@node2:tank/test." ;;
+    V4) NAAM="Ceph"; DEV=/dev/rbd0; VDEV=/dev/rbd0; STATUS=ceph
+        FAILOVER="sudo rbd map test"
+        RESYNC="sudo ceph health | grep -q HEALTH_OK"
+        HERSTEL="Op node2: rbd unmap /dev/rbd0. Op node1: rbd map test. Wacht tot ceph -s weer HEALTH_OK is." ;;
+    *) fout "onbekende variant '$1' (V0 t/m V4; V5 doe je met de hand)" ;;
+  esac
+}
+
+wacht_op_node() {   # wacht tot een node weer via SSH bereikbaar is
+  local node=$1 start=$SECONDS
+  printf "Wachten tot %s terug is " "$node"
+  until $SSH "$node" true 2>/dev/null; do
+    printf "."; sleep 3
+    [ $((SECONDS - start)) -gt 900 ] && { echo; rood "$node na 15 minuten nog niet terug"; return 1; }
+  done
+  echo; groen "$node is terug na $((SECONDS - start)) s"
+}
+
+laatst_bevestigd() { tail -1 "$1/acks.csv" 2>/dev/null | cut -d, -f1; }
+
+doe_verify() {      # doe_verify <run-map> <node> <apparaat>
+  local map=$1 node=$2 dev=$3 nr
+  nr=$(laatst_bevestigd "$map")
+  [ -n "$nr" ] || { rood "geen acks.csv in $map: verify overgeslagen"; return 1; }
+  echo "verify op $node, $dev, laatst bevestigd $nr"
+  $SSH "$node" "sudo python3 $REMOTE_SCRIPTS/verify.py $dev $nr" | tee "$map/verify.txt"
+  local aanw
+  aanw=$(grep -oP 'laatst aanwezig:\s*\K-?\d+' "$map/verify.txt") || { rood "verify gaf geen 'laatst aanwezig'"; return 1; }
+  python3 "$DIR/analyse.py" "$map/acks.csv" "$aanw" "$map/kill-tijd.txt" | tee "$map/analyse.txt"
+}
+
+# ---------- bunk.sh test ----------
+cmd_test() {
+  [ $# -eq 3 ] || fout "gebruik: bunk.sh test <V0-V4> <S1|S2> <herhaling>"
+  local V=$1 S=$2 R=$3
+  variant "$V"
+  [[ "$S" =~ ^S[12]$ ]] || fout "scenario moet S1 of S2 zijn"
+  [ "$V" = V0 ] && [ "$S" = S2 ] && fout "V0 heeft geen replica: S2 bestaat niet"
+  local KILL SURV
+  if [ "$S" = S1 ]; then KILL=$WRITER; SURV=$REPLICA; else KILL=$REPLICA; SURV=$WRITER; fi
+  local MAP="$RES/${V}-${S}-r${R}"
+  if [ -e "$MAP/acks.csv" ]; then vraag "$MAP bestaat al. Overschrijven?" || exit 0; rm -rf "$MAP"; fi
+  mkdir -p "$MAP"
+  exec > >(tee -a "$MAP/bunk.log") 2>&1
+
+  stap "$V ($NAAM), $S, herhaling $R"
+  echo "schrijfnode $WRITER, uit te zetten $KILL, overlevende $SURV, apparaat $DEV"
+  echo "Gestart: $(date '+%F %T')"
+
+  stap "1/5 Controle vooraf"
+  for n in $(echo "$WRITER $KILL $SURV" | tr ' ' '\n' | sort -u); do
+    $SSH "$n" true 2>/dev/null && groen "$n bereikbaar" || fout "$n niet bereikbaar via SSH"
+  done
+  $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER (is $NAAM opgezet?)"
+  if [ -n "$RESYNC" ] && [ "$V" != V3 ]; then
+    $SSH "$SURV" "$RESYNC" 2>/dev/null && groen "$NAAM is in orde (gesynchroniseerd)" \
+      || { rood "$NAAM lijkt niet gesynchroniseerd op $SURV"; vraag "Toch doorgaan?" || exit 1; }
+  fi
+
+  local STATUS_AAN=0
+  if [ -n "$STATUS" ] && [ "$SURV" != "$KILL" ]; then
+    stap "2/5 statuslog.sh starten op $SURV"
+    $SSH "$SURV" "sudo pkill -f '[s]tatuslog.sh'; nohup sudo timeout 1800 $REMOTE_SCRIPTS/statuslog.sh $STATUS > /tmp/status.log 2>&1 &" \
+      && { STATUS_AAN=1; groen "statuslog loopt"; } || rood "statuslog kon niet starten (test gaat door)"
+  else
+    stap "2/5 statuslog overgeslagen (geen overlevende node om te meten)"
+  fi
+
+  stap "3/5 Uitvaltest (run-test.sh)"
+  "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+  local NR; NR=$(laatst_bevestigd "$MAP")
+  [ -n "$NR" ] || fout "geen bevestigde blokken in acks.csv: kijk in $MAP/writer.txt en logger.txt"
+  groen "laatst bevestigd: $NR"
+
+  stap "4/5 Herstel en verify"
+  if [ "$S" = S1 ]; then
+    if [ "$SURV" = "$KILL" ]; then
+      echo ">>> Start $KILL nu weer in Educloud (Start instance)."
+      wacht_op_node "$KILL" || fout "node niet terug"
+    elif [ -n "$FAILOVER" ]; then
+      echo "Failover op $SURV: $FAILOVER"
+      if vraag "Uitvoeren?"; then
+        local T0=$SECONDS
+        if $SSH "$SURV" "$FAILOVER"; then groen "failover gelukt in $((SECONDS - T0)) s"; echo "$((SECONDS - T0))" > "$MAP/failover-s.txt"
+        else rood "failover mislukt"; [ "$V" = V4 ] && echo "Tip: op $SURV 'sudo ceph osd blocklist add 10.1.1.11' en opnieuw 'sudo rbd map test'."
+             vraag "Heb je het zelf opgelost en wil je verify toch draaien?" || fout "gestopt na mislukte failover"; fi
+      fi
+    fi
+    doe_verify "$MAP" "$SURV" "$VDEV" || rood "verify niet gelukt: later opnieuw met  bunk.sh verify $MAP $SURV $VDEV"
+    if [ "$SURV" != "$KILL" ]; then
+      echo ">>> Start $KILL weer in Educloud (Start instance) als je klaar bent om te herstellen."
+      wacht_op_node "$KILL" || true
+    fi
+  else
+    echo ">>> Start $KILL nu weer in Educloud (Start instance). De resync-meting begint zodra hij terug is."
+    wacht_op_node "$KILL" || fout "node niet terug"
+    local TERUG; TERUG=$(date +%s)
+    if [ -n "$RESYNC" ]; then
+      local CHECK=${RESYNC//__TERUG__/$TERUG}
+      [ "$V" = V1 ] || [ "$V" = V2 ] && echo "DRBD: zorg dat r0 op $KILL weer up is (drbdadm up r0) als dat niet vanzelf gebeurt."
+      printf "Wachten op resync "
+      local T0=$SECONDS
+      local OP=$SURV; [ "$RESYNC_OP" = terug ] && OP=$KILL
+      until $SSH "$OP" "$CHECK" 2>/dev/null; do
+        printf "."; sleep 2
+        [ $((SECONDS - T0)) -gt 1800 ] && { echo; rood "resync na 30 min niet klaar"; break; }
+      done
+      echo; local DUUR=$((SECONDS - T0))
+      echo "$DUUR" > "$MAP/resync-s.txt"; groen "resync klaar na $DUUR s (opgeslagen in resync-s.txt)"
+    fi
+  fi
+
+  stap "5/5 Ophalen en analyseren"
+  if [ $STATUS_AAN = 1 ]; then
+    $SSH "$SURV" "sudo pkill -f '[s]tatuslog.sh'" || true
+    scp -q -o BatchMode=yes "$SURV:/tmp/status.log" "$MAP/status.log" && groen "status.log opgehaald" || rood "status.log niet opgehaald"
+  fi
+  [ -f "$MAP/analyse.txt" ] || python3 "$DIR/analyse.py" "$MAP/acks.csv" - "$MAP/kill-tijd.txt" > "$MAP/analyse.txt"
+  echo
+  echo "Terug naar de begintoestand voor de volgende run:"
+  echo "  $HERSTEL"
+  groen "Klaar: $MAP"
+}
+
+# ---------- bunk.sh fio ----------
+cmd_fio() {
+  [ $# -eq 1 ] || fout "gebruik: bunk.sh fio <V0-V4>"
+  local V=$1; variant "$V"
+  mkdir -p "$RES/fio" "$RES/resources"
+  local NODES="$WRITER"; [ "$REPLICA" != "$WRITER" ] && NODES="$WRITER $REPLICA"
+  stap "fio voor $V ($NAAM) op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
+  $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER"
+  for n in $NODES; do
+    $SSH "$n" "pkill -f '[v]mstat -n -w -t'; nohup $REMOTE_SCRIPTS/resources.sh /tmp/res-$V-$n.log > /dev/null 2>&1 &" && groen "resources.sh loopt op $n"
+  done
+  sleep 2
+  $SSH "$WRITER" "sudo DEV=$DEV fio --output-format=json --output=/tmp/fio-$V.json $REMOTE_SCRIPTS/fio-jobs.fio" || rood "fio gaf een fout"
+  for n in $NODES; do
+    $SSH "$n" "pkill -f '[v]mstat -n -w -t'" || true
+    scp -q -o BatchMode=yes "$n:/tmp/res-$V-$n.log" "$RES/resources/" && groen "res-$V-$n.log opgehaald"
+  done
+  scp -q -o BatchMode=yes "$WRITER:/tmp/fio-$V.json" "$RES/fio/" && groen "fio-$V.json opgehaald" || rood "fio-resultaat niet opgehaald"
+}
+
+# ---------- bunk.sh overzicht ----------
+cmd_overzicht() {
+  printf "%-4s %-18s %-10s %-10s\n" "" "" "S1" "S2"
+  for V in V0 V1 V2 V3 V4; do
+    variant "$V"
+    local s1 s2
+    s1=$(ls -d "$RES/$V-S1-r"* 2>/dev/null | wc -l); s2=$(ls -d "$RES/$V-S2-r"* 2>/dev/null | wc -l)
+    [ "$V" = V0 ] && s2="n.v.t." || s2="$s2/3"
+    printf "%-4s %-18s %-10s %-10s\n" "$V" "$NAAM" "$s1/3" "$s2"
+  done
+  echo; echo "fio: $(ls "$RES/fio" 2>/dev/null | tr '\n' ' ')"
+}
+
+case "${1:-}" in
+  test) shift; cmd_test "$@" ;;
+  fio) shift; cmd_fio "$@" ;;
+  verify) shift; [ $# -eq 3 ] || fout "gebruik: bunk.sh verify <run-map> <node> <apparaat>"; doe_verify "$@" ;;
+  overzicht) cmd_overzicht ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

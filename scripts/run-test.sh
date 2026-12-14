@@ -19,7 +19,7 @@ date +%s.%N > "$OUT/kill-tijd.txt"
 # (sysrq 'o' sluit eerst nog apparaten af; DRBD kan dan nog 'Diskless' melden en dat geeft te mooie resultaten.)
 timeout 5 $SSH "$KILL" "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'" || true
 if [ "$KILL" != "$NODE" ]; then
-  sleep 60; $SSH "$NODE" "sudo pkill -f writer.py" || true
+  sleep 60; $SSH "$NODE" "sudo pkill -f '[w]riter.py'" || true
 fi
 wait $LOGPID || true
 kill $WPID 2>/dev/null || true

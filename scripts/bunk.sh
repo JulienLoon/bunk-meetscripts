@@ -238,7 +238,11 @@ cmd_test() {
   [ -f "$MAP/analyse.txt" ] || python3 "$DIR/analyse.py" "$MAP/acks.csv" - "$MAP/kill-tijd.txt" > "$MAP/analyse.txt"
   echo
   echo "Terug naar de begintoestand voor de volgende run:"
-  echo "  $HERSTEL"
+  if [ "$S" = S2 ] && { [ "$V" = V1 ] || [ "$V" = V2 ]; }; then
+    echo "  Niets nodig: DRBD is al hersteld (node1 primary, UpToDate/UpToDate)."
+  else
+    echo "  $HERSTEL"
+  fi
   groen "Klaar: $MAP"
 }
 

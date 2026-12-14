@@ -8,3 +8,4 @@ __pycache__/
 # Dashboard
 dashboard/.env
 dashboard/demo-resultaten/
+scripts/oude-metingen/

@@ -252,6 +252,12 @@ cmd_fio() {
   local V=$1; variant "$V"
   mkdir -p "$RES/fio" "$RES/resources"
   local NODES="$WRITER"; [ "$REPLICA" != "$WRITER" ] && NODES="$WRITER $REPLICA"
+  if [ -e "$RES/fio/fio-$V.json" ]; then
+    vraag "fio-$V.json bestaat al. Overschrijven? (de oude meting gaat naar scripts/oude-metingen/)" || exit 0
+    local OUD="$DIR/oude-metingen/fio-$V-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$OUD"
+    mv "$RES/fio/fio-$V.json" "$OUD/"; mv "$RES"/resources/res-$V-*.log "$OUD/" 2>/dev/null || true
+    groen "oude meting bewaard in $OUD"
+  fi
   stap "fio voor $V ($NAAM) op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
   cmd_check "$V" fio || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   for n in $NODES; do

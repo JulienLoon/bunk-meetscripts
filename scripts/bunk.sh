@@ -75,7 +75,7 @@ benodigd() {
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
         echo "$n^command -v drbdadm^DRBD-tools: sudo apt install -y drbd-utils"
         echo "$n^test -f /etc/drbd.d/r0.res^configbestand /etc/drbd.d/r0.res (zie testdocument, V1/V2 stap 2)"
-        echo "$n^grep -q 'cs:' /proc/drbd^DRBD-resource niet actief: sudo drbdadm create-md r0 && sudo drbdadm up r0"
+        echo "$n^grep -q 'cs:' /proc/drbd^DRBD-resource niet actief op $n: sudo drbdadm up r0 (na een eerdere test: zie 'terug naar de begintoestand'; alleen bij een nieuwe installatie eerst create-md)"
       done
       echo "node1^grep -q 'ro:Primary' /proc/drbd^node1 is niet primary: sudo drbdadm primary --force r0 (alleen op node1)"
       [ "$V" = V2 ] && echo "node1^grep -q 'protocol A' /etc/drbd.d/r0.res^V2 vraagt protocol A: zet 'protocol A;' in r0.res op beide nodes en draai sudo drbdadm adjust r0"

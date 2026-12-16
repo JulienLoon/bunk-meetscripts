@@ -144,7 +144,9 @@ doe_verify() {      # doe_verify <run-map> <node> <apparaat>
   nr=$(laatst_bevestigd "$map")
   [ -n "$nr" ] || { rood "geen acks.csv in $map: verify overgeslagen"; return 1; }
   echo "verify op $node, $dev, laatst bevestigd $nr"
-  $SSH "$node" "sudo python3 $REMOTE_SCRIPTS/verify.py $dev $nr" | tee "$map/verify.txt"
+  local rid; rid=$(grep -oP 'run-id \K\d+' "$map/writer.txt" 2>/dev/null | head -1)
+  [ -n "$rid" ] || rood "geen run-id in writer.txt: verify kan niet controleren of de data van deze run is"
+  $SSH "$node" "sudo python3 $REMOTE_SCRIPTS/verify.py $dev $nr $rid" | tee "$map/verify.txt"
   local aanw
   aanw=$(grep -oP 'laatst aanwezig:\s*\K-?\d+' "$map/verify.txt") || { rood "verify gaf geen 'laatst aanwezig'"; return 1; }
   python3 "$DIR/analyse.py" "$map/acks.csv" "$aanw" "$map/kill-tijd.txt" | tee "$map/analyse.txt"

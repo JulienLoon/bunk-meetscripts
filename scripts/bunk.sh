@@ -37,7 +37,7 @@ vraag() { local a; read -r -p "$1 [j/N] " a; [[ "$a" =~ ^[jJyY]$ ]]; }
 
 # ---------- instellingen per variant (uit het testdocument) ----------
 variant() {
-  WRITER=node1; REPLICA=node2; FAILOVER=""; RESYNC=""; RESYNC_OP=overlevende; HERSTEL=""
+  WRITER=node1; REPLICA=node2; FAILOVER=""; RESYNC=""; RESYNC_OP=overlevende; HERSTEL=""; FENCE=""; UNFENCE=""
   case "$1" in
     V0) NAAM="Lokale schijf"; DEV=/dev/vdb; VDEV=/dev/vdb; REPLICA=node1; STATUS=""
         HERSTEL="Niets: lokale schijf." ;;
@@ -50,7 +50,11 @@ variant() {
     V3) NAAM="ZFS-replicatie"; DEV=/dev/zvol/tank/test; VDEV=/dev/zvol/tank/test; STATUS=zfs
         RESYNC_OP=terug   # nieuwe snapshot moet op de teruggekomen node staan
         RESYNC="[ \"\$(sudo zfs list -Hp -t snapshot -d 1 -o creation -s creation tank/test | tail -1)\" -ge __TERUG__ ]"
-        HERSTEL="Op node2: zfs destroy -r tank/test, daarna op node1 opnieuw: syncoid tank/test root@node2:tank/test." ;;
+        # S1: na de kill wordt node1 op node2 afgeschermd (SSH van node1 dicht), zodat node1 na zijn
+        # herstart via cron geen nieuwere snapshot meer kan sturen voordat verify heeft gekeken.
+        FENCE="sudo iptables -I INPUT -s \$(getent hosts node1 | awk '{print \$1}') -p tcp --dport 22 -j REJECT"
+        UNFENCE="while sudo iptables -D INPUT -s \$(getent hosts node1 | awk '{print \$1}') -p tcp --dport 22 -j REJECT 2>/dev/null; do :; done"
+        HERSTEL="Niets nodig: de afscherming van node1 is na de verify opgeheven en syncoid gaat elke minuut vanzelf verder. Check: nieuwe snapshot op node2 (zfs list -t snapshot)." ;;
     V4) NAAM="Ceph"; DEV=/dev/rbd0; VDEV=/dev/rbd0; STATUS=ceph
         FAILOVER="sudo rbd map test"
         RESYNC="sudo ceph health | grep -q HEALTH_OK"
@@ -91,7 +95,9 @@ benodigd() {
       echo "node1^test -b /dev/zvol/tank/test^zvol ontbreekt: sudo zfs create -V 8G tank/test"
       echo "node1^sudo ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@node2 true^root op node1 kan niet zonder wachtwoord naar node2: sudo ssh-copy-id root@node2"
       echo "node2^sudo zfs list tank/test^eerste kopie ontbreekt: op node1 sudo syncoid tank/test root@node2:tank/test"
-      echo "node1^test -f /etc/cron.d/bunk-syncoid^cron voor syncoid elke minuut: /etc/cron.d/bunk-syncoid (zie testdocument)" ;;
+      echo "node1^test -f /etc/cron.d/bunk-syncoid^cron voor syncoid elke minuut: /etc/cron.d/bunk-syncoid (zie testdocument)"
+      echo "node2^command -v iptables^iptables ontbreekt op node2: sudo apt install -y iptables"
+      echo "node2^! sudo iptables -S INPUT | grep -q -- '--dport 22 -j REJECT'^node1 is nog afgeschermd op node2 (van een afgebroken test): ssh node2 \"sudo iptables -D INPUT -s 10.1.1.11 -p tcp --dport 22 -j REJECT\"" ;;
     V4)
       for n in node1 node2 node3; do
         echo "$n^command -v podman^Ceph-basis: sudo apt install -y podman lvm2 chrony"
@@ -184,7 +190,12 @@ cmd_test() {
   fi
 
   stap "3/5 Uitvaltest (run-test.sh)"
-  "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+  if [ "$S" = S1 ] && [ -n "$FENCE" ]; then
+    echo "Na de kill wordt $KILL op $SURV afgeschermd (fencing), zodat hij na zijn herstart niets meer kan sturen."
+    NA_KILL_NODE="$SURV" NA_KILL_CMD="$FENCE" "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+  else
+    "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+  fi
   local NR; NR=$(laatst_bevestigd "$MAP")
   [ -n "$NR" ] || fout "geen bevestigde blokken in acks.csv: kijk in $MAP/writer.txt en logger.txt"
   groen "laatst bevestigd: $NR"
@@ -204,6 +215,10 @@ cmd_test() {
       fi
     fi
     doe_verify "$MAP" "$SURV" "$VDEV" || rood "verify niet gelukt: later opnieuw met  bunk.sh verify $MAP $SURV $VDEV"
+    if [ -n "$UNFENCE" ]; then
+      [ -f "$MAP/fence-tijd.txt" ] && groen "$KILL was afgeschermd vanaf $(awk -v k="$(cat "$MAP/kill-tijd.txt")" '{printf "%.1f", $1-k}' "$MAP/fence-tijd.txt") s na de kill" || rood "LET OP: geen fence-tijd.txt: was $KILL wel afgeschermd? Deze run is dan niet betrouwbaar."
+      $SSH "$SURV" "$UNFENCE" && groen "afscherming van $KILL op $SURV opgeheven" || rood "afscherming opheffen mislukt: ssh $SURV \"sudo iptables -D INPUT -s 10.1.1.11 -p tcp --dport 22 -j REJECT\""
+    fi
     if [ "$SURV" != "$KILL" ]; then
       echo ">>> $KILL start vanzelf opnieuw op (reset). Komt hij niet terug: Start instance in Educloud."
       wacht_op_node "$KILL" || true

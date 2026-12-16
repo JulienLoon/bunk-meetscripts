@@ -18,6 +18,11 @@ date +%s.%N > "$OUT/kill-tijd.txt"
 # sysrq 'b' = directe reset: geen sync, geen nette afsluiting van apparaten (zoals een stroomstoring).
 # (sysrq 'o' sluit eerst nog apparaten af; DRBD kan dan nog 'Diskless' melden en dat geeft te mooie resultaten.)
 timeout 5 $SSH "$KILL" "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'" || true
+# Optioneel (bunk.sh zet dit): direct na de kill iets op de overlevende node doen,
+# bijvoorbeeld de uitgevallen node afschermen (fencing) zodat die na zijn herstart niets meer stuurt.
+if [ -n "${NA_KILL_NODE:-}" ] && [ -n "${NA_KILL_CMD:-}" ]; then
+  $SSH "$NA_KILL_NODE" "$NA_KILL_CMD" && date +%s.%N > "$OUT/fence-tijd.txt" || echo "LET OP: afschermen op $NA_KILL_NODE mislukt"
+fi
 if [ "$KILL" != "$NODE" ]; then
   sleep 60; $SSH "$NODE" "sudo pkill -f '[w]riter.py'" || true
 fi

@@ -174,6 +174,10 @@ cmd_test() {
   for n in $(echo "$WRITER $KILL $SURV" | tr ' ' '\n' | sort -u); do
     $SSH "$n" true 2>/dev/null && groen "$n bereikbaar" || fout "$n niet bereikbaar via SSH"
   done
+  if [ "$V" = V4 ]; then   # node3 doet niet mee in de test, maar bewaart de derde kopie
+    $SSH node3 true 2>/dev/null && groen "node3 bereikbaar (derde kopie)" \
+      || { rood "LET OP: node3 niet bereikbaar: Ceph heeft dan maar 2 kopieen, de test is niet eerlijk"; vraag "Toch doorgaan?" || exit 1; }
+  fi
   cmd_check "$V" || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER (is $NAAM opgezet?)"
   if [ -n "$RESYNC" ] && [ "$V" != V3 ]; then

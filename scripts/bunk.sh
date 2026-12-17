@@ -273,6 +273,7 @@ cmd_fio() {
   local V=$1; variant "$V"
   mkdir -p "$RES/fio" "$RES/resources"
   local NODES="$WRITER"; [ "$REPLICA" != "$WRITER" ] && NODES="$WRITER $REPLICA"
+  [ "$V" = V4 ] && NODES="$NODES node3"   # Ceph: node3 bewaart de derde kopie en doet dus ook werk
   if [ -e "$RES/fio/fio-$V.json" ]; then
     vraag "fio-$V.json bestaat al. Overschrijven? (de oude meting gaat naar scripts/oude-metingen/)" || exit 0
     local OUD="$DIR/oude-metingen/fio-$V-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$OUD"

@@ -7,6 +7,11 @@
 #   bunk.sh overzicht                               welke runs zijn al gedaan
 #   bunk.sh check <variant>                         staat alles klaar voor deze variant?
 #
+# Fase B (met afstand tussen node1 en de replica, via Tailscale):
+#   FASE=B NODE2=julian bunk.sh test V1 S1 1   runs in resultaten/B-julian-V1-S1-r1, fio in fio-B-julian-V1.json
+#   FASE=B NODE2=stijn  bunk.sh fio V1         idem met de replica in Landhorst
+#   NODE2 is verplicht in fase B: zo blijven de metingen per locatie apart. Zonder FASE is het fase A.
+#
 # Voorbeelden:
 #   bunk.sh test V1 S1 1     DRBD protocol C, schrijfnode valt uit, herhaling 1
 #   bunk.sh test V4 S2 3     Ceph, replica valt uit, herhaling 3
@@ -26,6 +31,14 @@ set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/resultaten"
 LOGGER_IP="${LOGGER_IP:-10.1.1.10}"
+FASE="${FASE:-A}"
+case "$FASE" in
+  A) PRE=""; NODE2="${NODE2:-node2}"; WRITER_NAAM=node1 ;;
+  B) [[ "${NODE2:-}" =~ ^[a-z0-9]+$ ]] || { echo "In fase B kies je de replica met NODE2, bijv. FASE=B NODE2=julian ./bunk.sh ... (alleen kleine letters en cijfers)"; exit 1; }
+     PRE="B-$NODE2-"
+     WRITER_NAAM="${WRITER_TS:-fontys}" ;;   # zo heet node1 in Tailscale; nodig voor de afscherming bij V3
+  *) echo "FASE moet A of B zijn (nu: $FASE)"; exit 1 ;;
+esac
 REMOTE_SCRIPTS="~/bunk-test/scripts"
 SSH="ssh -n -o ConnectTimeout=5 -o ServerAliveInterval=2 -o ServerAliveCountMax=3 -o BatchMode=yes"
 
@@ -37,7 +50,7 @@ vraag() { local a; read -r -p "$1 [j/N] " a; [[ "$a" =~ ^[jJyY]$ ]]; }
 
 # ---------- instellingen per variant (uit het testdocument) ----------
 variant() {
-  WRITER=node1; REPLICA=node2; FAILOVER=""; RESYNC=""; RESYNC_OP=overlevende; HERSTEL=""; FENCE=""; UNFENCE=""
+  WRITER=node1; REPLICA=$NODE2; FAILOVER=""; RESYNC=""; RESYNC_OP=overlevende; HERSTEL=""; FENCE=""; UNFENCE=""
   case "$1" in
     V0) NAAM="Lokale schijf"; DEV=/dev/vdb; VDEV=/dev/vdb; REPLICA=node1; STATUS=""
         HERSTEL="Niets: lokale schijf." ;;
@@ -46,21 +59,24 @@ variant() {
         DEV=/dev/drbd0; VDEV=/dev/drbd0; STATUS=drbd
         FAILOVER="sudo drbdadm primary --force r0"
         RESYNC="grep -q 'ds:UpToDate/UpToDate' /proc/drbd"
-        HERSTEL="Op node1: drbdadm up r0; drbdadm disconnect r0; drbdadm secondary r0; drbdadm connect --discard-my-data r0. Op node2: drbdadm connect r0. Na de resync: node2 secondary, node1 primary." ;;
+        HERSTEL="Op node1: drbdadm up r0; drbdadm disconnect r0; drbdadm secondary r0; drbdadm connect --discard-my-data r0. Op $NODE2: drbdadm connect r0. Na de resync: $NODE2 secondary, node1 primary." ;;
     V3) NAAM="ZFS-replicatie"; DEV=/dev/zvol/tank/test; VDEV=/dev/zvol/tank/test; STATUS=zfs
         RESYNC_OP=terug   # nieuwe snapshot moet op de teruggekomen node staan
         RESYNC="[ \"\$(sudo zfs list -Hp -t snapshot -d 1 -o creation -s creation tank/test | tail -1)\" -ge __TERUG__ ]"
         # S1: na de kill wordt node1 op node2 afgeschermd (SSH van node1 dicht), zodat node1 na zijn
         # herstart via cron geen nieuwere snapshot meer kan sturen voordat verify heeft gekeken.
-        FENCE="sudo iptables -I INPUT -s \$(getent hosts node1 | awk '{print \$1}') -p tcp --dport 22 -j REJECT"
-        UNFENCE="while sudo iptables -D INPUT -s \$(getent hosts node1 | awk '{print \$1}') -p tcp --dport 22 -j REJECT 2>/dev/null; do :; done"
-        HERSTEL="Niets nodig: de afscherming van node1 is na de verify opgeheven en syncoid gaat elke minuut vanzelf verder. Check: nieuwe snapshot op node2 (zfs list -t snapshot)." ;;
+        FENCE="sudo iptables -I INPUT -s \$(getent hosts $WRITER_NAAM | awk '{print \$1}') -p tcp --dport 22 -j REJECT"
+        UNFENCE="while sudo iptables -D INPUT -s \$(getent hosts $WRITER_NAAM | awk '{print \$1}') -p tcp --dport 22 -j REJECT 2>/dev/null; do :; done"
+        HERSTEL="Niets nodig: de afscherming van node1 is na de verify opgeheven en syncoid gaat elke minuut vanzelf verder. Check: nieuwe snapshot op $NODE2 (zfs list -t snapshot)." ;;
     V4) NAAM="Ceph"; DEV=/dev/rbd0; VDEV=/dev/rbd0; STATUS=ceph
         FAILOVER="sudo rbd map test"
         RESYNC="sudo ceph health | grep -q HEALTH_OK"
-        HERSTEL="Op node2: rbd unmap /dev/rbd0. Op node1: rbd map test. Wacht tot ceph -s weer HEALTH_OK is." ;;
+        HERSTEL="Op $NODE2: rbd unmap /dev/rbd0. Op node1: rbd map test. Wacht tot ceph -s weer HEALTH_OK is." ;;
     *) fout "onbekende variant '$1' (V0 t/m V4; V5 doe je met de hand)" ;;
   esac
+  [ "$FASE" = B ] && [ "$1" = V0 ] && fout "V0 heeft geen replica: in fase B heeft V0 geen zin"
+  [ "$FASE" = B ] && [ "$1" = V4 ] && fout "Ceph (V4) doen we niet in fase B: de VM's hebben maximaal 2 GB geheugen"
+  return 0
 }
 
 # ---------- benodigdheden per variant ----------
@@ -73,7 +89,7 @@ benodigd() {
   [ -n "$fio" ] && echo "node1^command -v fio^fio: sudo apt install -y fio"
   case "$V" in
     V1|V2)
-      for n in node1 node2; do
+      for n in node1 $NODE2; do
         echo "$n^test -b /dev/vdb^lege dataschijf /dev/vdb op $n"
         echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
@@ -85,7 +101,7 @@ benodigd() {
       [ "$V" = V2 ] && echo "node1^grep -q 'protocol A' /etc/drbd.d/r0.res^V2 vraagt protocol A: zet 'protocol A;' in r0.res op beide nodes en draai sudo drbdadm adjust r0"
       [ "$V" = V1 ] && echo "node1^grep -q 'protocol C' /etc/drbd.d/r0.res^V1 vraagt protocol C: zet 'protocol C;' in r0.res op beide nodes en draai sudo drbdadm adjust r0" ;;
     V3)
-      for n in node1 node2; do
+      for n in node1 $NODE2; do
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
         echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
         echo "$n^command -v zfs^ZFS-tools: sudo apt install -y zfsutils-linux sanoid"
@@ -93,26 +109,35 @@ benodigd() {
       done
       echo "node1^command -v syncoid^syncoid: sudo apt install -y sanoid"
       echo "node1^test -b /dev/zvol/tank/test^zvol ontbreekt: sudo zfs create -V 8G tank/test"
-      echo "node1^sudo ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@node2 true^root op node1 kan niet zonder wachtwoord naar node2: sudo ssh-copy-id root@node2"
-      echo "node2^sudo zfs list tank/test^eerste kopie ontbreekt: op node1 sudo syncoid tank/test root@node2:tank/test"
+      echo "node1^sudo ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@$NODE2 true^root op node1 kan niet zonder wachtwoord naar node2: sudo ssh-copy-id root@$NODE2"
+      echo "$NODE2^sudo zfs list tank/test^eerste kopie ontbreekt: op node1 sudo syncoid tank/test root@$NODE2:tank/test"
       echo "node1^test -f /etc/cron.d/bunk-syncoid^cron voor syncoid elke minuut: /etc/cron.d/bunk-syncoid (zie testdocument)"
-      echo "node2^command -v iptables^iptables ontbreekt op node2: sudo apt install -y iptables"
-      echo "node2^! sudo iptables -S INPUT | grep -q -- '--dport 22 -j REJECT'^node1 is nog afgeschermd op node2 (van een afgebroken test): ssh node2 \"sudo iptables -D INPUT -s 10.1.1.11 -p tcp --dport 22 -j REJECT\"" ;;
+      echo "$NODE2^command -v iptables^iptables ontbreekt op node2: sudo apt install -y iptables"
+      echo "$NODE2^! sudo iptables -S INPUT | grep -q -- '--dport 22 -j REJECT'^node1 is nog afgeschermd op $NODE2 (van een afgebroken test): ssh $NODE2 \"sudo iptables -D INPUT -s 10.1.1.11 -p tcp --dport 22 -j REJECT\"" ;;
     V4)
-      for n in node1 node2 node3; do
+      for n in node1 $NODE2 node3; do
         echo "$n^command -v podman^Ceph-basis: sudo apt install -y podman lvm2 chrony"
         echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
       done
-      for n in node1 node2; do
+      for n in node1 $NODE2; do
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
-        echo "$n^command -v ceph^ceph-common: sudo apt install -y ceph-common (node2 is ook beheernode)"
-        echo "$n^sudo ceph -s^Ceph niet bereikbaar vanaf $n (op node2: label _admin, zie testdocument)"
+        echo "$n^command -v ceph^ceph-common: sudo apt install -y ceph-common ($NODE2 is ook beheernode)"
+        echo "$n^sudo ceph -s^Ceph niet bereikbaar vanaf $n (op $NODE2: label _admin, zie testdocument)"
       done
       echo "node1^command -v cephadm^cephadm: sudo apt install -y cephadm, daarna cephadm bootstrap --mon-ip 10.1.1.11"
       echo "node1^[ \"\$(sudo ceph osd stat -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"num_up_osds\"])')\" -ge 3 ]^niet alle 3 OSD's draaien: sudo ceph orch daemon add osd nodeX:/dev/vdb"
       echo "node1^sudo rbd info test^RBD-image 'test' ontbreekt (zie testdocument, V4 pool en image)"
       echo "node1^test -b /dev/rbd0^image niet gemapt op node1: sudo rbd map test" ;;
   esac
+}
+
+fase_b_check() {   # fase B: is de replica echt de verre node, en wat is de rondreistijd? schrijft ping-uitvoer naar $1
+  local uit=$1 ip
+  ip=$($SSH "$WRITER" "getent hosts $NODE2 | awk '{print \$1}'" 2>/dev/null)
+  [ -n "$ip" ] || fout "$NODE2 is op $WRITER niet bekend: staat Tailscale (MagicDNS) aan, of zet het Tailscale-adres van $NODE2 in /etc/hosts op $WRITER en op de logger"
+  case "$ip" in 10.1.1.*) rood "LET OP: $NODE2 wijst op $WRITER naar $ip, een Educloud-adres. Dan is er geen afstand en is dit geen fase B."; vraag "Toch doorgaan?" || exit 1 ;; esac
+  $SSH "$WRITER" "ping -c 10 -q $NODE2" > "$uit" 2>&1 || fout "$WRITER kan $NODE2 ($ip) niet pingen: staat Tailscale aan op beide?"
+  groen "fase B: $WRITER -> $NODE2 ($ip), rondreistijd $(grep -oP 'rtt[^=]*= \K[0-9.]+/[0-9.]+' "$uit" | awk -F/ '{print "min "$1" ms, gem "$2" ms"}')"
 }
 
 cmd_check() {   # cmd_check <variant> [fio]  → 0 als alles klaarstaat
@@ -161,12 +186,12 @@ cmd_test() {
   [ "$V" = V0 ] && [ "$S" = S2 ] && fout "V0 heeft geen replica: S2 bestaat niet"
   local KILL SURV
   if [ "$S" = S1 ]; then KILL=$WRITER; SURV=$REPLICA; else KILL=$REPLICA; SURV=$WRITER; fi
-  local MAP="$RES/${V}-${S}-r${R}"
+  local MAP="$RES/${PRE}${V}-${S}-r${R}"
   if [ -e "$MAP/acks.csv" ]; then vraag "$MAP bestaat al. Overschrijven?" || exit 0; rm -rf "$MAP"; fi
   mkdir -p "$MAP"
   exec > >(tee -a "$MAP/bunk.log") 2>&1
 
-  stap "$V ($NAAM), $S, herhaling $R"
+  stap "$V ($NAAM), $S, herhaling $R, fase $FASE${PRE:+ (replica $NODE2)}"
   echo "schrijfnode $WRITER, uit te zetten $KILL, overlevende $SURV, apparaat $DEV"
   echo "Gestart: $(date '+%F %T')"
 
@@ -178,6 +203,7 @@ cmd_test() {
     $SSH node3 true 2>/dev/null && groen "node3 bereikbaar (derde kopie)" \
       || { rood "LET OP: node3 niet bereikbaar: Ceph heeft dan maar 2 kopieen, de test is niet eerlijk"; vraag "Toch doorgaan?" || exit 1; }
   fi
+  [ "$FASE" = B ] && fase_b_check "$MAP/rtt.txt"
   cmd_check "$V" || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   $SSH "$WRITER" "test -b $DEV" || fout "$DEV bestaat niet op $WRITER (is $NAAM opgezet?)"
   if [ -n "$RESYNC" ] && [ "$V" != V3 ]; then
@@ -198,9 +224,9 @@ cmd_test() {
   stap "3/5 Uitvaltest (run-test.sh)"
   if [ "$S" = S1 ] && [ -n "$FENCE" ]; then
     echo "Na de kill wordt $KILL op $SURV afgeschermd (fencing), zodat hij na zijn herstart niets meer kan sturen."
-    NA_KILL_NODE="$SURV" NA_KILL_CMD="$FENCE" "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+    RUN_PRE="$PRE" NA_KILL_NODE="$SURV" NA_KILL_CMD="$FENCE" "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
   else
-    "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
+    RUN_PRE="$PRE" "$DIR/run-test.sh" "$V" "$S" "$R" "$WRITER" "$KILL" "$DEV" "$LOGGER_IP" || rood "run-test.sh gaf een fout"
   fi
   local NR; NR=$(laatst_bevestigd "$MAP")
   [ -n "$NR" ] || fout "geen bevestigde blokken in acks.csv: kijk in $MAP/writer.txt en logger.txt"
@@ -274,34 +300,37 @@ cmd_fio() {
   mkdir -p "$RES/fio" "$RES/resources"
   local NODES="$WRITER"; [ "$REPLICA" != "$WRITER" ] && NODES="$WRITER $REPLICA"
   [ "$V" = V4 ] && NODES="$NODES node3"   # Ceph: node3 bewaart de derde kopie en doet dus ook werk
-  if [ -e "$RES/fio/fio-$V.json" ]; then
-    vraag "fio-$V.json bestaat al. Overschrijven? (de oude meting gaat naar scripts/oude-metingen/)" || exit 0
-    local OUD="$DIR/oude-metingen/fio-$V-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$OUD"
-    mv "$RES/fio/fio-$V.json" "$OUD/"; mv "$RES"/resources/res-$V-*.log "$OUD/" 2>/dev/null || true
+  if [ -e "$RES/fio/fio-${PRE}$V.json" ]; then
+    vraag "fio-${PRE}$V.json bestaat al. Overschrijven? (de oude meting gaat naar scripts/oude-metingen/)" || exit 0
+    local OUD="$DIR/oude-metingen/fio-${PRE}$V-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$OUD"
+    mv "$RES/fio/fio-${PRE}$V.json" "$OUD/"; mv "$RES/fio/rtt-${PRE}$V.txt" "$OUD/" 2>/dev/null; mv "$RES"/resources/res-${PRE}$V-*.log "$OUD/" 2>/dev/null || true
     groen "oude meting bewaard in $OUD"
   fi
-  stap "fio voor $V ($NAAM) op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
+  [ "$FASE" = B ] && fase_b_check "$RES/fio/rtt-${PRE}$V.txt"
+  stap "fio voor $V ($NAAM), fase $FASE${PRE:+ (replica $NODE2)}, op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
   cmd_check "$V" fio || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }
   for n in $NODES; do
     $SSH "$n" "pkill -f '[v]mstat -n -w -t'" || true
-    $SSH "$n" "nohup bash $REMOTE_SCRIPTS/resources.sh /tmp/res-$V-$n.log > /dev/null 2>&1 < /dev/null &" && groen "resources.sh loopt op $n"
+    $SSH "$n" "nohup bash $REMOTE_SCRIPTS/resources.sh /tmp/res-${PRE}$V-$n.log > /dev/null 2>&1 < /dev/null &" && groen "resources.sh loopt op $n"
   done
   sleep 2
-  $SSH "$WRITER" "sudo DEV=$DEV fio --output-format=json --output=/tmp/fio-$V.json $REMOTE_SCRIPTS/fio-jobs.fio" || rood "fio gaf een fout"
+  $SSH "$WRITER" "sudo DEV=$DEV fio --output-format=json --output=/tmp/fio-${PRE}$V.json $REMOTE_SCRIPTS/fio-jobs.fio" || rood "fio gaf een fout"
   for n in $NODES; do
     $SSH "$n" "pkill -f '[v]mstat -n -w -t'" || true
-    scp -q -o BatchMode=yes "$n:/tmp/res-$V-$n.log" "$RES/resources/" && groen "res-$V-$n.log opgehaald"
+    scp -q -o BatchMode=yes "$n:/tmp/res-${PRE}$V-$n.log" "$RES/resources/" && groen "res-${PRE}$V-$n.log opgehaald"
   done
-  scp -q -o BatchMode=yes "$WRITER:/tmp/fio-$V.json" "$RES/fio/" && groen "fio-$V.json opgehaald" || rood "fio-resultaat niet opgehaald"
+  scp -q -o BatchMode=yes "$WRITER:/tmp/fio-${PRE}$V.json" "$RES/fio/" && groen "fio-${PRE}$V.json opgehaald" || rood "fio-resultaat niet opgehaald"
 }
 
 # ---------- bunk.sh overzicht ----------
 cmd_overzicht() {
+  echo "Fase $FASE${PRE:+ (replica $NODE2)}"
   printf "%-4s %-18s %-10s %-10s\n" "" "" "S1" "S2"
   for V in V0 V1 V2 V3 V4; do
+    [ "$FASE" = B ] && { [ "$V" = V0 ] || [ "$V" = V4 ]; } && continue
     variant "$V"
     local s1 s2
-    s1=$(ls -d "$RES/$V-S1-r"* 2>/dev/null | wc -l); s2=$(ls -d "$RES/$V-S2-r"* 2>/dev/null | wc -l)
+    s1=$(ls -d "$RES/${PRE}$V-S1-r"* 2>/dev/null | wc -l); s2=$(ls -d "$RES/${PRE}$V-S2-r"* 2>/dev/null | wc -l)
     [ "$V" = V0 ] && s2="n.v.t." || s2="$s2/3"
     printf "%-4s %-18s %-10s %-10s\n" "$V" "$NAAM" "$s1/3" "$s2"
   done
@@ -314,5 +343,5 @@ case "${1:-}" in
   verify) shift; [ $# -eq 3 ] || fout "gebruik: bunk.sh verify <run-map> <node> <apparaat>"; doe_verify "$@" ;;
   overzicht) cmd_overzicht ;;
   check) shift; [ $# -ge 1 ] || fout "gebruik: bunk.sh check <V0-V4>"; cmd_check "$1" fio ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

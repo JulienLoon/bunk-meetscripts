@@ -7,7 +7,7 @@ set -uo pipefail
 V=$1 S=$2 R=$3 NODE=$4 KILL=$5 DEV=$6 LOGIP=$7
 SSH="ssh -o ServerAliveInterval=1 -o ServerAliveCountMax=3 -o ConnectTimeout=5"
 DIR="$(cd "$(dirname "$0")" && pwd)"
-OUT="$DIR/resultaten/${V}-${S}-r${R}"; mkdir -p "$OUT"
+OUT="$DIR/resultaten/${RUN_PRE:-}${V}-${S}-r${R}"; mkdir -p "$OUT"   # RUN_PRE="B-" in fase B (zet bunk.sh)
 python3 "$DIR/logger.py" "$OUT/acks.csv" 9000 > "$OUT/logger.txt" 2>&1 &
 LOGPID=$!
 sleep 1

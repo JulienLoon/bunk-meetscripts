@@ -73,6 +73,29 @@ Je geeft geen IP's op: `bunk.sh` gebruikt de namen uit `/etc/hosts` en maakt ver
 
 Andere nodes gebruiken? Pas in `bunk.sh`, functie `variant()`, de regel `WRITER=node1; REPLICA=node2` aan.
 
+## Fase B: met afstand ertussen
+
+In fase B schrijft node1 in Educloud (in Tailscale: `fontys`) naar een replica op een andere locatie.
+Er zijn twee replica's, zodat we twee afstanden kunnen vergelijken: `julian` (VM bij Bunk Hosting) en
+`stijn` (VM in Landhorst). Kies de replica met `NODE2`; dat is verplicht in fase B:
+
+```bash
+FASE=B NODE2=julian ./bunk.sh test V1 S1 1   # resultaten/B-julian-V1-S1-r1
+FASE=B NODE2=stijn  ./bunk.sh fio V1         # resultaten/fio/fio-B-stijn-V1.json
+FASE=B NODE2=julian ./bunk.sh overzicht
+```
+
+- Logger, node1 (`fontys`), `julian` en `stijn` zitten in Tailscale met de tag `tag:bunktest`; die mogen alleen elkaar bereiken.
+  De bevestigingen van node1 naar de logger blijven via Educloud lopen, zodat de afstand alleen tussen node1 en de replica zit.
+- De replica's hebben geen tweede schijf: de dataschijf is een schijfbestand als `/dev/loop20` (direct I/O),
+  dat bij elke start wordt gekoppeld door `bunktest-schijf.service`. Dat is een beperking ten opzichte van fase A.
+- Vóór elke run en fio-meting controleert `bunk.sh` of de replica bereikbaar is, waarschuwt als het toch een
+  Educloud-adres (10.1.1.x) is, en slaat de rondreistijd op (`rtt.txt`, `fio/rtt-B-<replica>-<variant>.txt`).
+- Bij V3 schermt de replica node1 af op zijn Tailscale-naam `fontys` (anders met `WRITER_TS=<naam>`).
+- Fase A wordt nooit overschreven. Het dashboard heeft bovenaan een fasekeuze (A, B · julian, B · stijn) en onder
+  *Snelheid en resources* een tabel die fase A naast elke replica in fase B zet.
+- Ceph (V4) is in fase B niet getest: de VM's bij Bunk Hosting kunnen maximaal 2 GB geheugen krijgen.
+
 ## Hoe de meting werkt
 
 1. `writer.py` schrijft op de schrijvende node genummerde blokken naar de gerepliceerde schijf.

@@ -53,6 +53,11 @@
   button, select, label.btn, a.btn { font:inherit; font-size:14px; padding:7px 13px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
   button:hover, label.btn:hover, select:hover, a.btn:hover { border-color:var(--muted); }
   button.primair { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .fasekeuze { display:inline-flex; }
+  .fasekeuze button { border-radius:0; }
+  .fasekeuze button:first-child { border-radius:9px 0 0 9px; }
+  .fasekeuze button:last-child { border-radius:0 9px 9px 0; margin-left:-1px; }
+  .fasekeuze button.actief { background:var(--accent); border-color:var(--accent); color:#fff; }
   button:disabled { opacity:.5; cursor:default; }
   .kpis { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); }
   .kpi { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
@@ -139,6 +144,7 @@
     </div>
   </div>
   <div class="knoppen">
+    <span class="fasekeuze" id="faseKeuze" title="Fase A: alles in één netwerk. Fase B: met afstand tussen node1 en een replica op een andere locatie."></span>
     <label class="toggle" title="Elke 30 seconden opnieuw inlezen. Zet uit tijdens een run."><input type="checkbox" id="auto"> auto-verversen</label>
     <button id="ververs">Verversen</button>
     <label class="btn">Map kiezen<input id="map" type="file" webkitdirectory multiple hidden></label>
@@ -205,6 +211,7 @@
   <!-- ============ SNELHEID ============ -->
   <section class="pagina" data-pagina="snelheid">
     <div><div class="paginatitel">Snelheid en resources</div><div class="muted">Deelvraag 4: wat kost replicatie aan snelheid en aan CPU en geheugen?</div></div>
+    <section class="card"><div class="kop"><h2>Fase A tegenover fase B</h2><span class="muted">Wat afstand doet: gemiddelden per variant, los van de fasekeuze bovenaan</span></div><div class="tabel" id="faseVergelijk"></div></section>
     <div class="rij">
       <section class="card"><div class="kop"><h2>Schrijfsnelheid tijdens de uitvaltests</h2><span class="muted">blokken van 4 KiB per seconde</span></div><div class="grafiek"><canvas id="gSnelheid"></canvas></div></section>
       <section class="card"><div class="kop"><h2>Resources</h2><span class="muted">CPU-gebruik (%) uit vmstat</span></div><div class="grafiek"><canvas id="gCpu"></canvas></div></section>
@@ -386,7 +393,7 @@ const NAAM = { V0:"Lokale schijf", V1:"DRBD protocol C", V2:"DRBD protocol A", V
 const SCEN = { S1:"S1 · schrijfnode uit", S2:"S2 · replica uit" };
 const NVT = { "V0|S2": true, "V5|S1": true, "V5|S2": true };
 const HERHALINGEN = 3;
-const RUN_RE = /^(V\d+)-(S\d+)-r(\d+)$/;
+const RUN_RE = /^(?:B-([a-z0-9]+)-)?(V\d+)-(S\d+)-r(\d+)$/;   // fase B-runs heten B-<replica>-V1-S1-r1
 const UITLEG = {
   V0: { wat: "Geen replicatie: node1 schrijft naar zijn eigen schijf.", hoe: "Na de kill wordt node1 opnieuw gestart en wordt dezelfde schijf nagelezen.", apparaat: "/dev/vdb", failover: "geen (node1 herstarten)", verwacht: "0 verloren blokken. Dit is de controle (stap 0) en de nulmeting voor de snelheid. Alleen S1, één run is genoeg." },
   V1: { wat: "DRBD spiegelt de schijf van node1 blok voor blok naar node2, als RAID 1 over het netwerk.", hoe: "Protocol C (synchroon): een schrijfactie is pas bevestigd als hij op beide schijven staat.", apparaat: "/dev/drbd0", failover: "drbdadm primary --force r0 op node2", verwacht: "0 verlies bij S1, wel trager dan lokaal omdat elke schrijfactie op node2 wacht." },
@@ -398,6 +405,11 @@ const UITLEG = {
 
 let bronnen = {}, actiefBestand = null, bronNaam = "";
 let alleRuns = [], fioData = [], resData = [], grafieken = {}, uit = new Set(), timer = null;
+let alle = { runs: [], fio: [], res: [], rtt: [] }, fase = "A";   // alle = alle fasen; alleRuns/fioData/resData = alleen de gekozen fase
+// fase is "A" of "B-<replica>", bijv. "B-julian"
+const faseVan = naam => { const m = naam.match(/^(?:(?:fio|res|rtt)-)?B-([a-z0-9]+)-V\d/); return m ? "B-" + m[1] : "A"; };
+const faseLabel = f => f === "A" ? "Fase A" : `Fase B · ${f.slice(2)}`;
+const rttGem = tekst => { const m = tekst.match(/=\s*[\d.]+\/([\d.]+)\//); return m ? Number(m[1]) : null; };
 
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -501,7 +513,7 @@ function parseFio(tekst, pad) {
   const naam = pad.split("/").pop(), v = (naam.match(/V\d+/) || [null])[0];
   const p99w = lat?.clat_ns?.percentile?.["99.000000"];
   const p99s = sync?.lat_ns?.percentile?.["99.000000"] ?? 0;
-  return { pad, naam, v,
+  return { pad, naam, v, fase: faseVan(naam),
     latGem: lat?.lat_ns ? (lat.lat_ns.mean + (sync?.lat_ns?.mean ?? 0)) / 1e6 : null,
     latP99: p99w ? (p99w + p99s) / 1e6 : null, metSync: !!sync,
     iops: iops ? iops.iops : null, mbs: dv ? dv.bw / 1024 : null };
@@ -511,7 +523,7 @@ function parseRes(tekst, pad) {
   const regels = tekst.split("\n");
   const kopI = regels.findIndex(l => /\bus\b/.test(l) && /\bid\b/.test(l));
   const naam = pad.split("/").pop(), v = (naam.match(/V\d+/) || [null])[0];
-  if (kopI < 0) return { pad, naam, v, fout: true };
+  if (kopI < 0) return { pad, naam, v, fase: faseVan(naam), fout: true };
   const kop = regels[kopI].trim().split(/\s+/), col = n => kop.indexOf(n);
   const bezet = [], wa = [], vrij = [];
   let eerste = true;   // eerste vmstat-regel = gemiddelde sinds opstarten: overslaan
@@ -521,27 +533,29 @@ function parseRes(tekst, pad) {
     if (eerste) { eerste = false; continue; }
     bezet.push(100 - Number(d[col("id")])); wa.push(Number(d[col("wa")])); vrij.push(Number(d[col("free")]) / 1024);
   }
-  return { pad, naam, v, metingen: bezet.length, cpuGem: gem(bezet), cpuMax: bezet.length ? Math.max(...bezet) : null, waGem: gem(wa), vrijMin: vrij.length ? Math.min(...vrij) : null };
+  return { pad, naam, v, fase: faseVan(naam), metingen: bezet.length, cpuGem: gem(bezet), cpuMax: bezet.length ? Math.max(...bezet) : null, waGem: gem(wa), vrijMin: vrij.length ? Math.min(...vrij) : null };
 }
 
 async function inlezen(b) {
-  bronnen = b; alleRuns = []; fioData = []; resData = [];
+  bronnen = b; alleRuns = []; fioData = []; resData = []; alle.rtt = [];
   const perRun = {};
   for (const pad of Object.keys(b)) {
     const delen = pad.split("/"), naam = delen[delen.length - 1];
     const runDeel = delen.slice(0, -1).reverse().find(d => RUN_RE.test(d));
     if (runDeel) (perRun[runDeel] ??= {})[naam] = pad;
-    if (/^fio-.+\.json$/.test(naam)) { try { fioData.push(parseFio(await b[pad](), pad)); } catch (e) { fioData.push({ pad, naam, fout: true }); } }
+    if (/^fio-.+\.json$/.test(naam)) { try { fioData.push(parseFio(await b[pad](), pad)); } catch (e) { fioData.push({ pad, naam, fase: faseVan(naam), fout: true }); } }
     if (/^res-.+\.log$/.test(naam)) resData.push(parseRes(await b[pad](), pad));
+    if (/^rtt-.+\.txt$/.test(naam)) alle.rtt.push({ fase: faseVan(naam), v: (naam.match(/V\d+/) || [null])[0], rtt: rttGem(await b[pad]()) });
   }
   for (const [naam, f] of Object.entries(perRun)) {
     if (!f["acks.csv"]) continue;
-    const [, v, s, h] = naam.match(RUN_RE);
-    const r = { naam, v, s, h: Number(h), kill: null, aanwezig: null, bestanden: Object.values(f).sort() };
+    const [, replica, v, s, h] = naam.match(RUN_RE);
+    const r = { naam, fase: replica ? "B-" + replica : "A", v, s, h: Number(h), kill: null, aanwezig: null, bestanden: Object.values(f).sort() };
     if (f["kill-tijd.txt"]) { const k = parseFloat(await b[f["kill-tijd.txt"]]()); if (isFinite(k)) r.kill = k; }
     for (const [bestand, veld] of [["resync-s.txt", "resync"], ["failover-s.txt", "failover"]])
       if (f[bestand]) { const x = parseFloat(await b[f[bestand]]()); if (isFinite(x)) r[veld] = x; }
     if (f["verify.txt"]) { const m = (await b[f["verify.txt"]]()).match(/laatst aanwezig:\s*(-?\d+)/); if (m) r.aanwezig = Number(m[1]); }
+    if (f["rtt.txt"]) r.rtt = rttGem(await b[f["rtt.txt"]]());
     const { seq, t } = parseAcks(await b[f["acks.csv"]]());
     analyseerRun(r, seq, t);
     if (f["status.log"]) r.detectie = detectie(r, await b[f["status.log"]]());
@@ -550,15 +564,56 @@ async function inlezen(b) {
   alleRuns.sort((a, c) => a.v.localeCompare(c.v) || a.s.localeCompare(c.s) || a.h - c.h);
   fioData.sort((a, c) => a.naam.localeCompare(c.naam));
   resData.sort((a, c) => a.naam.localeCompare(c.naam));
-  $("leeg").style.display = alleRuns.length || fioData.length || resData.length ? "none" : "block";
+  alle = { runs: alleRuns, fio: fioData, res: resData, rtt: alle.rtt };
+  pasFaseToe();
+  $("leeg").style.display = alle.runs.length || alle.fio.length || alle.res.length ? "none" : "block";
   allesTekenen();
+}
+
+/* ---------- fase A / fase B ---------- */
+function fasen() {   // A altijd, daarna elke replica uit fase B
+  const b = new Set([...alle.runs, ...alle.fio, ...alle.res].map(x => x.fase).filter(f => f && f !== "A"));
+  return ["A", ...[...b].sort()];
+}
+function pasFaseToe() {
+  if (!fasen().includes(fase)) fase = "A";
+  alleRuns = alle.runs.filter(r => r.fase === fase);
+  fioData = alle.fio.filter(x => x.fase === fase);
+  resData = alle.res.filter(x => x.fase === fase);
+  $("faseKeuze").innerHTML = fasen().map(f => `<button data-fase="${esc(f)}" class="${f === fase ? "actief" : ""}">${esc(faseLabel(f))}</button>`).join("");
+  for (const b of document.querySelectorAll("#faseKeuze button")) b.onclick = () => { fase = b.dataset.fase; pasFaseToe(); allesTekenen(); };
+}
+
+function tekenFaseVergelijk() {
+  const el = $("faseVergelijk"); if (!el) return;
+  const bFasen = fasen().filter(f => f !== "A");
+  if (!bFasen.length) { el.innerHTML = `<div class="muted">Nog geen fase B-resultaten. Draai op de logger bijvoorbeeld <code>FASE=B NODE2=julian ./bunk.sh fio V1</code>.</div>`; return; }
+  const fioV = (f, v, k) => gem(alle.fio.filter(x => !x.fout && x.fase === f && x.v === v).map(x => x[k]));
+  const runV = (f, v, s, k) => gem(alle.runs.filter(r => r.fase === f && r.v === v && r.s === s).map(r => k === "bevrS" ? (isFinite(r.maxGatMs) ? r.maxGatMs / 1000 : null) : r[k]));
+  const rttV = (f, v) => gem([...alle.rtt.filter(x => x.fase === f && x.v === v).map(x => x.rtt), ...alle.runs.filter(r => r.fase === f && r.v === v).map(r => r.rtt)]);
+  const cel = (a, b, d, beter, isA) => {
+    if (b === null || b === undefined || !isFinite(b)) return `<td class="muted">–</td>`;
+    if (isA || a === null || !isFinite(a) || a === 0) return `<td>${fmt(b, d)}</td>`;
+    const pct = (b - a) / a * 100, slechter = beter === "laag" ? pct > 0 : pct < 0;
+    return `<td>${fmt(b, d)} <span class="${slechter ? "bad" : "muted"}">(${pct >= 0 ? "+" : ""}${fmt(pct, 0)}%)</span></td>`;
+  };
+  const vs = VARIANTEN.filter(v => v !== "V0" && bFasen.some(f => alle.runs.some(r => r.fase === f && r.v === v) || alle.fio.some(x => x.fase === f && x.v === v)));
+  let html = `<table><tr><th>Variant</th><th>Fase</th><th>Rondreistijd (ms)</th><th>Latency met fsync (ms)</th><th>IOPS</th><th>Doorvoer (MB/s)</th><th>S1 verloren blokken</th><th>S2 bevriezing (s)</th></tr>`;
+  for (const v of vs) for (const f of ["A", ...bFasen]) {
+    const isA = f === "A";
+    html += `<tr><td>${isA ? `<span class="stip" style="background:${vKleur(v)}"></span>${esc(label(v))}` : ""}</td><td>${esc(faseLabel(f))}</td>`
+      + `<td>${isA ? `<span class="muted">zelfde netwerk</span>` : fmt(rttV(f, v), 1)}</td>`
+      + cel(fioV("A", v, "latGem"), fioV(f, v, "latGem"), 2, "laag", isA) + cel(fioV("A", v, "iops"), fioV(f, v, "iops"), 0, "hoog", isA) + cel(fioV("A", v, "mbs"), fioV(f, v, "mbs"), 0, "hoog", isA)
+      + cel(runV("A", v, "S1", "verloren"), runV(f, v, "S1", "verloren"), 0, "laag", isA) + cel(runV("A", v, "S2", "bevrS"), runV(f, v, "S2", "bevrS"), 1, "laag", isA) + `</tr>`;
+  }
+  el.innerHTML = html + `</table><div class="muted" style="margin-top:6px">Tussen haakjes: verschil met fase A. Rood = slechter door de afstand.</div>`;
 }
 
 /* ---------- tekenen ---------- */
 function allesTekenen() {
   tekenChips(); tekenKpis(); tekenSamenvatting(); tekenMatrix();
   tekenS1(); tekenFreeze(); tekenHerstel(); tekenSnelheid(); vulRunKeuze();
-  tekenFio(); tekenRes(); tekenRunsTabel(); tekenBestanden(); tekenExport();
+  tekenFio(); tekenRes(); tekenRunsTabel(); tekenBestanden(); tekenExport(); tekenFaseVergelijk();
 }
 
 function tekenChips() {

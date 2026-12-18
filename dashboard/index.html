@@ -218,7 +218,7 @@
     </div>
     <div class="rij3">
       <section class="card"><div class="kop"><h2>fio · IOPS 4k</h2><span class="muted">hoger is beter</span></div><div class="grafiek"><canvas id="gIops"></canvas></div></section>
-      <section class="card"><div class="kop"><h2>fio · latency 4k (schrijven + fsync)</h2><span class="muted">ms per schrijfactie, gem. en p99</span></div><div class="grafiek"><canvas id="gLat"></canvas></div></section>
+      <section class="card"><div class="kop"><h2>fio · latency 4k (schrijven + fsync)</h2><span class="muted">ms per schrijfactie (gem.) en p99 van de fsync</span></div><div class="grafiek"><canvas id="gLat"></canvas></div></section>
       <section class="card"><div class="kop"><h2>fio · doorvoer 1M</h2><span class="muted">MB/s, hoger is beter</span></div><div class="grafiek"><canvas id="gDoorvoer"></canvas></div></section>
     </div>
     <div class="rij">
@@ -514,8 +514,10 @@ function parseFio(tekst, pad) {
   const p99w = lat?.clat_ns?.percentile?.["99.000000"];
   const p99s = sync?.lat_ns?.percentile?.["99.000000"] ?? 0;
   return { pad, naam, v, fase: faseVan(naam),
-    latGem: lat?.lat_ns ? (lat.lat_ns.mean + (sync?.lat_ns?.mean ?? 0)) / 1e6 : null,
-    latP99: p99w ? (p99w + p99s) / 1e6 : null, metSync: !!sync,
+    // Tijd per schrijfactie met fsync = looptijd / aantal schrijfacties. Niet write-lat + sync-lat optellen:
+    // die overlappen in fio, waardoor de som te hoog uitkomt (bij Ceph zelfs 2x).
+    latGem: lat?.total_ios ? lat.runtime / lat.total_ios : null,
+    latP99: sync ? p99s / 1e6 : (p99w ? p99w / 1e6 : null), metSync: !!sync,
     iops: iops ? iops.iops : null, mbs: dv ? dv.bw / 1024 : null };
 }
 

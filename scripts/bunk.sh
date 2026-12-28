@@ -15,6 +15,7 @@
 # Voorbeelden:
 #   bunk.sh test V1 S1 1     DRBD protocol C, schrijfnode valt uit, herhaling 1
 #   bunk.sh test V4 S2 3     Ceph, replica valt uit, herhaling 3
+#   bunk.sh test V5 S1 1     back-up: start v5.sh (back-up, uitval, terugzetten op node2)
 #   bunk.sh fio V3           fio op ZFS, met resource-log op node1 en node2
 #
 # Wat "test" doet, in deze volgorde:
@@ -72,7 +73,7 @@ variant() {
         FAILOVER="sudo rbd map test"
         RESYNC="sudo ceph health | grep -q HEALTH_OK"
         HERSTEL="Op $NODE2: rbd unmap /dev/rbd0. Op node1: rbd map test. Wacht tot ceph -s weer HEALTH_OK is." ;;
-    *) fout "onbekende variant '$1' (V0 t/m V4; voor V5: ./v5.sh <herhaling>)" ;;
+    *) fout "onbekende variant '$1' (V0 t/m V4; V5 alleen met 'bunk.sh test V5 S1 <herhaling>')" ;;
   esac
   [ "$FASE" = B ] && [ "$1" = V0 ] && fout "V0 heeft geen replica: in fase B heeft V0 geen zin"
   [ "$FASE" = B ] && [ "$1" = V4 ] && fout "Ceph (V4) doen we niet in fase B: de VM's hebben maximaal 2 GB geheugen"
@@ -179,8 +180,13 @@ doe_verify() {      # doe_verify <run-map> <node> <apparaat>
 
 # ---------- bunk.sh test ----------
 cmd_test() {
-  [ $# -eq 3 ] || fout "gebruik: bunk.sh test <V0-V4> <S1|S2> <herhaling>"
+  [ $# -eq 3 ] || fout "gebruik: bunk.sh test <V0-V5> <S1|S2> <herhaling>"
   local V=$1 S=$2 R=$3
+  if [ "$V" = V5 ]; then   # back-up: eigen verloop (geen replicatie, failover of resync), zie v5.sh
+    [ "$S" = S1 ] || fout "V5 (back-up) heeft alleen S1"
+    [ "$FASE" = A ] || fout "V5 (back-up) doen we alleen in fase A"
+    exec "$DIR/v5.sh" "$R"
+  fi
   variant "$V"
   [[ "$S" =~ ^S[12]$ ]] || fout "scenario moet S1 of S2 zijn"
   [ "$V" = V0 ] && [ "$S" = S2 ] && fout "V0 heeft geen replica: S2 bestaat niet"
@@ -343,5 +349,5 @@ case "${1:-}" in
   verify) shift; [ $# -eq 3 ] || fout "gebruik: bunk.sh verify <run-map> <node> <apparaat>"; doe_verify "$@" ;;
   overzicht) cmd_overzicht ;;
   check) shift; [ $# -ge 1 ] || fout "gebruik: bunk.sh check <V0-V4>"; cmd_check "$1" fio ;;
-  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -342,7 +342,7 @@
     <section class="card">
       <h2>Begrippen</h2>
       <div class="tabel"><table>
-        <tr><td><b>RPO</b></td><td class="wrap">Recovery Point Objective: hoeveel tijd aan data je kwijt bent na een uitval. Hier: tijd tussen het laatst bevestigde en het laatst aanwezige blok.</td></tr>
+        <tr><td><b>RPO</b></td><td class="wrap">Recovery Point Objective: hoeveel tijd aan data je kwijt bent na een uitval. Hier: tijd tussen het laatst bevestigde en het laatst aanwezige blok. Bij V5 (back-up): tijd tussen het einde van de back-up en de uitval.</td></tr>
         <tr><td><b>Bevestigd</b></td><td class="wrap">De opslag heeft gezegd dat het blok veilig staat. Alleen bevestigde blokken tellen; wat verloren gaat terwijl het bevestigd was, is echt dataverlies.</td></tr>
         <tr><td><b>Bevriezing</b></td><td class="wrap">Het langste gat tussen twee bevestigingen: zo lang stond het schrijven stil, bijvoorbeeld terwijl de techniek op een uitgevallen replica wachtte.</td></tr>
         <tr><td><b>Failover</b></td><td class="wrap">De overlevende node neemt de rol van de uitgevallen node over (bijv. <code>drbdadm primary</code> of <code>rbd map</code>).</td></tr>
@@ -391,7 +391,7 @@
 const VARIANTEN = ["V0", "V1", "V2", "V3", "V4", "V5"];
 const NAAM = { V0:"Lokale schijf", V1:"DRBD protocol C", V2:"DRBD protocol A", V3:"ZFS-replicatie", V4:"Ceph", V5:"Back-up" };
 const SCEN = { S1:"S1 · schrijfnode uit", S2:"S2 · replica uit" };
-const NVT = { "V0|S2": true, "V5|S1": true, "V5|S2": true };
+const NVT = { "V0|S2": true, "V5|S2": true };
 const HERHALINGEN = 3;
 const RUN_RE = /^(?:B-([a-z0-9]+)-)?(V\d+)-(S\d+)-r(\d+)$/;   // fase B-runs heten B-<replica>-V1-S1-r1
 const UITLEG = {
@@ -400,7 +400,7 @@ const UITLEG = {
   V2: { wat: "Dezelfde DRBD-spiegel als V1.", hoe: "Protocol A (asynchroon): bevestigd zodra het lokaal staat, de kopie loopt iets achter.", apparaat: "/dev/drbd0", failover: "drbdadm primary --force r0 op node2", verwacht: "Sneller dan V1, maar bij S1 mogelijk een klein verlies (wat nog onderweg was)." },
   V3: { wat: "ZFS op beide nodes; syncoid stuurt elke minuut een snapshot van node1 naar node2.", hoe: "Asynchroon per snapshot: node2 loopt maximaal een minuut achter.", apparaat: "/dev/zvol/tank/test", failover: "geen: de kopie op node2 is direct leesbaar", verwacht: "Snel schrijven, maar bij S1 tot ongeveer een minuut verlies. Meldt zelf geen uitval." },
   V4: { wat: "Ceph verdeelt de data over drie nodes (3 kopieën, minimaal 2 nodig). De schijf is een RBD-image.", hoe: "Synchroon: bevestigd als genoeg kopieën het hebben. Valt een node uit, dan wacht Ceph tot die als 'down' is gemarkeerd.", apparaat: "/dev/rbd0", failover: "rbd map test op node2", verwacht: "0 verlies, maar langere bevriezing bij S2 en het zwaarst voor CPU en geheugen." },
-  V5: { wat: "Referentie: de huidige back-up (vzdump), nagebootst als volledige kopie naar een andere node.", hoe: "Met de hand: back-up maken, verder schrijven, node1 hard uit, herstellen op node2.", apparaat: "/dev/vdb", failover: "terugzetten van de back-up", verwacht: "Alles sinds de laatste back-up is weg; in het echt tot 24 uur." },
+  V5: { wat: "Referentie: de huidige back-up (vzdump), nagebootst als volledige kopie naar een andere node.", hoe: "Script v5.sh (via bunk.sh test V5 S1 n): run A schrijven, volledige back-up naar node2, run B schrijven, node1 hard uit, back-up terugzetten op node2.", apparaat: "/dev/vdb", failover: "terugzetten van de back-up", verwacht: "Alles sinds de laatste back-up is weg; in het echt tot 24 uur." },
 };
 
 let bronnen = {}, actiefBestand = null, bronNaam = "";
@@ -561,6 +561,13 @@ async function inlezen(b) {
     const { seq, t } = parseAcks(await b[f["acks.csv"]]());
     analyseerRun(r, seq, t);
     if (f["status.log"]) r.detectie = detectie(r, await b[f["status.log"]]());
+    if (f["v5-samenvatting.txt"]) {   // V5 (back-up): RPO = einde back-up tot uitval; "failover" = terugzetten op node2
+      const tekst = await b[f["v5-samenvatting.txt"]](), getal = re => { const m = tekst.match(re); return m ? parseFloat(m[1]) : null; };
+      const rpo = getal(/RPO[^:]*:\s*([\d.]+)/), terug = getal(/terugzetten duur[^:]*:\s*([\d.]+)/);
+      if (rpo !== null) r.rpo = rpo;
+      if (terug !== null) r.failover = terug;
+      r.backup = getal(/back-up duur[^:]*:\s*([\d.]+)/);
+    }
     alleRuns.push(r);
   }
   alleRuns.sort((a, c) => a.v.localeCompare(c.v) || a.s.localeCompare(c.s) || a.h - c.h);

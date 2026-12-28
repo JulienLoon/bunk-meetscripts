@@ -52,7 +52,7 @@ $SSH node1 "sudo dd if=$DEV bs=4M iflag=direct status=none | zstd -1 -T0 -q" | $
   || { echo "back-up mislukt"; exit 1; }
 T1=$(nu); echo "$T1" > "$OUT/backup-klaar-tijd.txt"
 GROOTTE=$($SSH node2 "stat -c %s $BAK")
-echo "back-up: $(verschil $T0 $T1) s, $((GROOTTE/1024/1024)) MiB gecomprimeerd"
+echo "back-up: $(verschil $T0 $T1) s, $((GROOTTE/1024)) KiB gecomprimeerd"
 
 echo "-- 4. run B: 30 s schrijven, dan harde reset van node1 (S1)"
 "$DIR/run-test.sh" V5 S1 "$R" node1 node1 "$DEV" "$LOGIP"
@@ -73,7 +73,7 @@ echo "run B (na de back-up geschreven):"; sed 's/^/  /' "$OUT/verify.txt"
 
 {
   echo "back-up duur (s):        $(verschil $T0 $T1)"
-  echo "back-up grootte (MiB):   $((GROOTTE/1024/1024))"
+  echo "back-up grootte (KiB):   $((GROOTTE/1024))"
   echo "terugzetten duur (s):    $(verschil $T2 $T3)"
   echo "RPO (s, back-up -> uitval): $(verschil $T1 $KILL)"
   echo "verloren blokken run B:  $(awk -F': *' '/verloren/{print $2}' "$OUT/verify.txt") van $((ACK_B+1))"

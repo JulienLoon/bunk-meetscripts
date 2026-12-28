@@ -72,7 +72,7 @@ variant() {
         FAILOVER="sudo rbd map test"
         RESYNC="sudo ceph health | grep -q HEALTH_OK"
         HERSTEL="Op $NODE2: rbd unmap /dev/rbd0. Op node1: rbd map test. Wacht tot ceph -s weer HEALTH_OK is." ;;
-    *) fout "onbekende variant '$1' (V0 t/m V4; V5 doe je met de hand)" ;;
+    *) fout "onbekende variant '$1' (V0 t/m V4; voor V5: ./v5.sh <herhaling>)" ;;
   esac
   [ "$FASE" = B ] && [ "$1" = V0 ] && fout "V0 heeft geen replica: in fase B heeft V0 geen zin"
   [ "$FASE" = B ] && [ "$1" = V4 ] && fout "Ceph (V4) doen we niet in fase B: de VM's hebben maximaal 2 GB geheugen"

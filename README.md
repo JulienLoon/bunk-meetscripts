@@ -48,7 +48,7 @@ Draai `bunk.sh` altijd op de **logger**, vanuit `~/bunk-test/scripts`. Zonder pa
 
 | Parameter | Waarden | Betekenis |
 |---|---|---|
-| variant | `V0` lokale schijf, `V1` DRBD protocol C, `V2` DRBD protocol A, `V3` ZFS-replicatie, `V4` Ceph | welke techniek (V5 doe je met de hand) |
+| variant | `V0` lokale schijf, `V1` DRBD protocol C, `V2` DRBD protocol A, `V3` ZFS-replicatie, `V4` Ceph | welke techniek (V5: `scripts/v5.sh`) |
 | scenario | `S1` schrijfnode (node1) uit, `S2` replica (node2) uit | wat er uitvalt (V0 heeft alleen S1) |
 | herhaling | `1`, `2`, `3` | welke keer; komt in de mapnaam, bijv. `V1-S1-r2` |
 
@@ -115,7 +115,7 @@ De logger staat bewust buiten de nodes: anders verdwijnt het bewijs mee met de n
 | V2 | DRBD protocol A (asynchroon) | `/dev/drbd0` | `drbdadm primary --force r0` |
 | V3 | ZFS-replicatie (syncoid, elke minuut) | `/dev/zvol/tank/test` | geen: de kopie is direct leesbaar |
 | V4 | Ceph RBD | `/dev/rbd0` | `rbd map test` |
-| V5 | Back-up naar een andere node | – | met de hand, zie het testdocument |
+| V5 | Back-up naar een andere node | – | `scripts/v5.sh <herhaling>`: back-up, run, uitval, terugzetten op node2 |
 
 - **S1:** de schrijvende node (node1) valt uit → dataverlies, failovertijd, detectietijd.
 - **S2:** een replica (node2) valt uit en komt terug → bevriezing van het schrijven, detectietijd, resynctijd.

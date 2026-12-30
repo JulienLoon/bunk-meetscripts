@@ -263,6 +263,7 @@
   <!-- ============ EXPORT ============ -->
   <section class="pagina" data-pagina="export">
     <div><div class="paginatitel">Exporteren</div><div class="muted">Download ruwe bestanden als ZIP, of berekende resultaten als CSV (puntkomma-gescheiden, opent direct in Excel en Numbers).</div></div>
+    <section class="card"><div class="kop"><h2>Welke fase(s)?</h2><span class="muted">Geldt voor alle downloads op deze pagina. De CSV's krijgen een kolom fase.</span></div><div class="knoppen" id="exportFasen"></div></section>
     <div class="rij">
       <section class="card">
         <div class="kop"><h2>Alles</h2></div>
@@ -985,6 +986,27 @@ function csvRes() {
   return csv(rijen);
 }
 
+/* ---------- export: keuze van fase(s) ---------- */
+let exportFasen = null;   // null = alle fasen
+const gekozenFasen = () => fasen().filter(f => !exportFasen || exportFasen.has(f));
+const faseVanPad = p => { for (const d of p.split("/")) { const m = d.match(/(?:^|-)B-([a-z0-9]+)(?=[-.])/); if (m) return "B-" + m[1]; } return "A"; };
+const fasePad = p => gekozenFasen().includes(faseVanPad(p)) && !/(^|\/)bezig\.txt$/.test(p);
+function metFase(f, fn) {   // fn uitvoeren alsof fase f gekozen is (alleRuns/fioData/resData even omzetten)
+  const bewaar = [alleRuns, fioData, resData];
+  alleRuns = alle.runs.filter(r => r.fase === f); fioData = alle.fio.filter(x => x.fase === f); resData = alle.res.filter(x => x.fase === f);
+  try { return fn(); } finally { [alleRuns, fioData, resData] = bewaar; }
+}
+function csvPerFase(fn) {   // dezelfde CSV voor elke gekozen fase, onder elkaar, met een kolom fase vooraan
+  const regels = [];
+  for (const f of gekozenFasen()) {
+    const r = metFase(f, fn).replace(/^\ufeff/, "").split("\r\n").filter(Boolean);
+    if (!regels.length) regels.push("fase;" + r[0]);
+    for (const x of r.slice(1)) regels.push(faseLabel(f) + ";" + x);
+  }
+  return "\ufeff" + regels.join("\r\n") + "\r\n";
+}
+const faseNaam = () => { const g = gekozenFasen(); return g.length === fasen().length ? "alle-fasen" : g.map(f => f === "A" ? "faseA" : "faseB-" + f.slice(2)).join("+"); };
+
 async function maakZip(paden, naam, extra = {}) {
   if (!window.JSZip) { melding("ZIP-bibliotheek niet geladen"); return; }
   if (!paden.length && !Object.keys(extra).length) { melding("Geen bestanden om te exporteren"); return; }
@@ -996,30 +1018,29 @@ async function maakZip(paden, naam, extra = {}) {
   downloadBlob(blob, `${naam}.zip`);
   melding(`${naam}.zip gedownload`);
 }
-const rapport = () => ({ "samenvatting.csv": csvSamenvatting(), "runs.csv": csvRuns(), "fio.csv": csvFio(), "resources.csv": csvRes() });
+const rapport = () => ({ "samenvatting.csv": csvPerFase(csvSamenvatting), "runs.csv": csvPerFase(csvRuns), "fio.csv": csvPerFase(csvFio), "resources.csv": csvPerFase(csvRes) });
 
 function exporteer(soort, arg) {
-  const alle = Object.keys(bronnen).sort();
+  if (!gekozenFasen().length) { melding("Kies eerst minstens één fase"); return; }
+  const paden = Object.keys(bronnen).sort().filter(fasePad), fn = faseNaam();
+  const csvDownload = (f, naam) => downloadBlob(new Blob([csvPerFase(f)], { type: "text/csv" }), `${naam}-${fn}-${datum()}.csv`);
   switch (soort) {
-    case "alles-zip": return maakZip(alle, `bunk-testlab-alles-${datum()}`, rapport());
-    case "rapport-zip": return maakZip([], `bunk-testlab-resultaten-${datum()}`, rapport());
-    case "samenvatting-csv": return downloadBlob(new Blob([csvSamenvatting()], { type: "text/csv" }), `samenvatting-${datum()}.csv`);
-    case "runs-csv": return downloadBlob(new Blob([csvRuns()], { type: "text/csv" }), `runs-${datum()}.csv`);
-    case "fio-csv": return downloadBlob(new Blob([csvFio()], { type: "text/csv" }), `fio-${datum()}.csv`);
-    case "res-csv": return downloadBlob(new Blob([csvRes()], { type: "text/csv" }), `resources-${datum()}.csv`);
-    case "variant-zip": {
-      const paden = alle.filter(p => hoortBijVariant(p, arg));
-      return maakZip(paden, `bunk-testlab-${arg}-${datum()}`);
-    }
+    case "alles-zip": return maakZip(paden, `bunk-testlab-${fn}-${datum()}`, rapport());
+    case "rapport-zip": return maakZip([], `bunk-testlab-resultaten-${fn}-${datum()}`, rapport());
+    case "samenvatting-csv": return csvDownload(csvSamenvatting, "samenvatting");
+    case "runs-csv": return csvDownload(csvRuns, "runs");
+    case "fio-csv": return csvDownload(csvFio, "fio");
+    case "res-csv": return csvDownload(csvRes, "resources");
+    case "variant-zip": return maakZip(paden.filter(p => hoortBijVariant(p, arg)), `bunk-testlab-${arg}-${fn}-${datum()}`);
     case "run-zip": {
-      const r = alleRuns.find(x => x.naam === arg);
+      const r = alle.runs.find(x => x.naam === arg);
       return maakZip(r ? r.bestanden : [], `bunk-testlab-${arg}`);
     }
   }
 }
 function hoortBijVariant(p, v) {
   const delen = p.split("/"), naam = delen[delen.length - 1];
-  return delen.slice(0, -1).some(d => d.startsWith(v + "-")) || (/^(fio|res)-/.test(naam) && new RegExp("\\b" + v + "\\b").test(naam));
+  return delen.slice(0, -1).some(d => { const m = d.match(RUN_RE); return m && m[2] === v; }) || (/^(fio|res|rtt)-/.test(naam) && new RegExp("\\b" + v + "\\b").test(naam));
 }
 function koppelZipKnoppen(el) {
   for (const k of el.querySelectorAll("[data-zip-run]")) k.onclick = () => exporteer("run-zip", k.dataset.zipRun);
@@ -1029,11 +1050,16 @@ for (const k of document.querySelectorAll("[data-export]")) k.onclick = () => ex
 $("runZip").onclick = () => exporteer("run-zip", $("runKeuze").value);
 
 function tekenExport() {
-  const alle = Object.keys(bronnen);
-  $("exportInfo").textContent = `${alle.length} bestanden in ${new Set(alle.map(p => p.split("/").slice(0, -1).join("/"))).size} mappen. De ZIP bevat ook de berekende CSV's.`;
-  const vs = VARIANTEN.filter(v => alle.some(p => hoortBijVariant(p, v)));
+  $("exportFasen").innerHTML = fasen().map(f => `<label class="toggle"><input type="checkbox" data-exportfase="${esc(f)}" ${!exportFasen || exportFasen.has(f) ? "checked" : ""}> ${esc(faseLabel(f))}</label>`).join("");
+  for (const k of document.querySelectorAll("[data-exportfase]")) k.onchange = () => {
+    exportFasen = new Set([...document.querySelectorAll("[data-exportfase]")].filter(x => x.checked).map(x => x.dataset.exportfase));
+    tekenExport();
+  };
+  const paden = Object.keys(bronnen).filter(fasePad);
+  $("exportInfo").textContent = `${paden.length} bestanden in ${new Set(paden.map(p => p.split("/").slice(0, -1).join("/"))).size} mappen (${gekozenFasen().map(faseLabel).join(" + ") || "geen fase gekozen"}). De ZIP bevat ook de berekende CSV's.`;
+  const vs = VARIANTEN.filter(v => paden.some(p => hoortBijVariant(p, v)));
   $("exportVarianten").innerHTML = vs.length ? vs.map(v => `<button data-zip-variant="${v}"><span class="stip" style="background:${vKleur(v)};margin:0"></span>⇩ ${esc(label(v))}</button>`).join("") : `<span class="muted">Nog geen varianten.</span>`;
-  const rs = alleRuns;
+  const rs = alle.runs.filter(r => gekozenFasen().includes(r.fase));
   $("exportRuns").innerHTML = rs.length ? `<table><tr><th>Run</th><th>Variant</th><th>Scenario</th><th class="num">Bestanden</th><th></th></tr>` +
     rs.map(r => `<tr><td>${esc(r.naam)}</td><td><span class="stip" style="background:${vKleur(r.v)}"></span>${esc(NAAM[r.v] || r.v)}</td><td>${esc(SCEN[r.s] || r.s)}</td><td class="num">${r.bestanden.length}</td><td><button data-zip-run="${esc(r.naam)}" style="padding:3px 9px;font-size:12.5px">⇩ ZIP</button></td></tr>`).join("") + `</table>`
     : `<div class="muted">Nog geen runs.</div>`;

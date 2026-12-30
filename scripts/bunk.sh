@@ -271,6 +271,9 @@ cmd_test() {
       local CHECK=${RESYNC//__TERUG__/$TERUG}
       if [ "$V" = V1 ] || [ "$V" = V2 ]; then
         echo "DRBD op $KILL weer aanzetten (drbdadm up r0)"
+        # in fase B is de schijf van de replica een loop-device dat bij het opstarten wordt gekoppeld: daar eerst op wachten
+        $SSH "$KILL" "for i in \$(seq 30); do test -b $(schijf "$KILL") && exit 0; sleep 2; done; exit 1" \
+          || rood "$(schijf "$KILL") op $KILL is er na 60 s nog niet (bunktest-schijf.service?)"
         $SSH "$KILL" "grep -q 'cs:' /proc/drbd 2>/dev/null || sudo drbdadm up r0" && groen "r0 is up op $KILL" || rood "drbdadm up r0 op $KILL mislukt: doe het met de hand"
       fi
       printf "Wachten op resync "

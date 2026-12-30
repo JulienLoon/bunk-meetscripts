@@ -34,10 +34,11 @@ RES="$DIR/resultaten"
 LOGGER_IP="${LOGGER_IP:-10.1.1.10}"
 FASE="${FASE:-A}"
 case "$FASE" in
-  A) PRE=""; NODE2="${NODE2:-node2}"; WRITER_NAAM=node1 ;;
+  A) PRE=""; NODE2="${NODE2:-node2}"; WRITER_NAAM=node1; REPLICA_SCHIJF=/dev/vdb ;;
   B) [[ "${NODE2:-}" =~ ^[a-z0-9]+$ ]] || { echo "In fase B kies je de replica met NODE2, bijv. FASE=B NODE2=julian ./bunk.sh ... (alleen kleine letters en cijfers)"; exit 1; }
      PRE="B-$NODE2-"
-     WRITER_NAAM="${WRITER_TS:-fontys}" ;;   # zo heet node1 in Tailscale; nodig voor de afscherming bij V3
+     WRITER_NAAM="${WRITER_TS:-fontys}"                   # zo heet node1 in Tailscale; nodig voor de afscherming bij V3
+     REPLICA_SCHIJF="${REPLICA_SCHIJF:-/dev/loop20}" ;;   # de replica's in fase B hebben een schijfbestand als loop-device
   *) echo "FASE moet A of B zijn (nu: $FASE)"; exit 1 ;;
 esac
 REMOTE_SCRIPTS="~/bunk-test/scripts"
@@ -82,6 +83,7 @@ variant() {
 
 # ---------- benodigdheden per variant ----------
 # Elke regel: node | controle (shell) | wat je mist / hoe je het oplost
+schijf() { [ "$1" = node1 ] && echo /dev/vdb || echo "$REPLICA_SCHIJF"; }   # dataschijf per node
 benodigd() {
   local V=$1 fio=${2:-}
   echo "node1^test -b /dev/vdb^lege dataschijf /dev/vdb (10 GB) koppelen in Educloud"
@@ -91,7 +93,7 @@ benodigd() {
   case "$V" in
     V1|V2)
       for n in node1 $NODE2; do
-        echo "$n^test -b /dev/vdb^lege dataschijf /dev/vdb op $n"
+        echo "$n^test -b $(schijf $n)^lege dataschijf $(schijf $n) op $n"
         echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
         echo "$n^command -v drbdadm^DRBD-tools: sudo apt install -y drbd-utils"
@@ -106,7 +108,7 @@ benodigd() {
         echo "$n^test -f ~/bunk-test/scripts/verify.py^scripts op $n (git pull)"
         echo "$n^sudo -n true^sudo zonder wachtwoord op $n"
         echo "$n^command -v zfs^ZFS-tools: sudo apt install -y zfsutils-linux sanoid"
-        echo "$n^sudo zpool list tank^pool ontbreekt: sudo zpool create tank /dev/vdb"
+        echo "$n^sudo zpool list tank^pool ontbreekt: sudo zpool create tank $(schijf $n)"
       done
       echo "node1^command -v syncoid^syncoid: sudo apt install -y sanoid"
       echo "node1^test -b /dev/zvol/tank/test^zvol ontbreekt: sudo zfs create -V 8G tank/test"

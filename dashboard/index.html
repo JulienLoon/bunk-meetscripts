@@ -392,6 +392,8 @@ const VARIANTEN = ["V0", "V1", "V2", "V3", "V4", "V5"];
 const NAAM = { V0:"Lokale schijf", V1:"DRBD protocol C", V2:"DRBD protocol A", V3:"ZFS-replicatie", V4:"Ceph", V5:"Back-up" };
 const SCEN = { S1:"S1 · schrijfnode uit", S2:"S2 · replica uit" };
 const NVT = { "V0|S2": true, "V5|S2": true };
+// in fase B zijn V0 (geen replica), V4 (Ceph past niet in 2 GB) en V5 (back-up) niet gemeten
+const isNvt = k => NVT[k] || (fase !== "A" && /^(V0|V4|V5)\|/.test(k));
 const HERHALINGEN = 3;
 const RUN_RE = /^(?:B-([a-z0-9]+)-)?(V\d+)-(S\d+)-r(\d+)$/;   // fase B-runs heten B-<replica>-V1-S1-r1
 const UITLEG = {
@@ -439,12 +441,24 @@ function toonPagina() {
 window.addEventListener("hashchange", toonPagina);
 
 /* ---------- inlezen ---------- */
+function metTimeout(url, ms) {   // een verzoek dat niet terugkomt, laat de pagina niet hangen
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  return fetch(url, { cache: "no-store", signal: c.signal }).finally(() => clearTimeout(t));
+}
+let mislukt = 0;
 async function vanServer() {
   try {
-    const r = await fetch("api/files", { cache: "no-store" });
+    const r = await metTimeout("api/files", 15000);
     if (!r.ok) return null;
-    const b = {};
-    for (const p of await r.json()) b[p] = () => fetch("data/" + p.split("/").map(encodeURIComponent).join("/"), { cache: "no-store" }).then(x => x.text());
+    const lijst = await r.json(), cache = {}, b = {};
+    mislukt = 0;
+    const haal = p => cache[p] ??= metTimeout("data/" + p.split("/").map(encodeURIComponent).join("/"), 20000)
+      .then(x => x.ok ? x.text() : Promise.reject(x.status)).catch(() => { mislukt++; return ""; });
+    for (const p of lijst) b[p] = () => haal(p);
+    // de bestanden die de pagina nodig heeft alvast ophalen, 8 tegelijk (via de tunnel is één voor één traag)
+    const nodig = lijst.filter(p => /(^|\/)(acks\.csv|kill-tijd\.txt|resync-s\.txt|failover-s\.txt|verify\.txt|rtt\.txt|status\.log|v5-samenvatting\.txt|fio-[^/]+\.json|res-[^/]+\.log|rtt-[^/]+\.txt)$/.test(p));
+    let i = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { while (i < nodig.length) await haal(nodig[i++]); }));
     return b;
   } catch (e) { return null; }
 }
@@ -639,7 +653,7 @@ function kpi(titel, waarde, sub, kleur = "") {
 
 function matrixCellen() {
   const cellen = {};
-  for (const v of VARIANTEN) for (const s of ["S1", "S2"]) if (!NVT[v + "|" + s] && !uit.has(v)) cellen[v + "|" + s] = 0;
+  for (const v of VARIANTEN) for (const s of ["S1", "S2"]) if (!isNvt(v + "|" + s) && !uit.has(v)) cellen[v + "|" + s] = 0;
   for (const r of runs()) if ((r.v + "|" + r.s) in cellen) cellen[r.v + "|" + r.s]++;
   return cellen;
 }
@@ -672,7 +686,7 @@ function tekenMatrix() {
     html += `<div class="hoofd" style="color:var(--fg)"><span class="stip" style="background:${vKleur(v)}"></span>${esc(label(v))}</div>`;
     for (const s of ["S1", "S2"]) {
       const k = v + "|" + s;
-      if (NVT[k]) { html += `<div class="cel nvt"><span class="muted">n.v.t.</span></div>`; continue; }
+      if (isNvt(k)) { html += `<div class="cel nvt"><span class="muted">n.v.t.</span></div>`; continue; }
       const n = c[k] || 0, cls = n >= HERHALINGEN ? "klaar" : (n > 0 ? "bezig" : "");
       html += `<div class="cel ${cls}"><b>${n}</b><span class="muted"> / ${HERHALINGEN}</span></div>`;
     }
@@ -971,11 +985,25 @@ function tekenVariantKaarten() {
 }
 
 /* ---------- start ---------- */
+let bezig = false;
 async function start() {
-  const b = await vanServer();
-  if (b) { bronNaam = "Live uit de map resultaten"; $("bron").textContent = `${bronNaam} · bijgewerkt ${new Date().toLocaleTimeString("nl-NL")}`; await inlezen(b); }
-  else { $("bron").textContent = "Geen server gevonden: kies een map resultaten om te bekijken."; await inlezen({}); }
-  $("menuBron").textContent = $("bron").textContent;
+  if (bezig) return;   // niet twee keer tegelijk inlezen (knop + auto-verversen)
+  bezig = true;
+  const knop = $("ververs"); knop.disabled = true; knop.textContent = "Bezig…";
+  try {
+    const b = await vanServer();
+    if (b) {
+      bronNaam = "Live uit de map resultaten";
+      await inlezen(b);
+      $("bron").textContent = `${bronNaam} · bijgewerkt ${new Date().toLocaleTimeString("nl-NL")}` + (mislukt ? ` · ${mislukt} bestand(en) niet geladen, ververs opnieuw` : "");
+    } else { $("bron").textContent = "Geen server gevonden of geen antwoord: probeer Verversen nog een keer, of kies een map resultaten."; await inlezen({}); }
+  } catch (e) {
+    console.error(e);
+    $("bron").textContent = "Fout bij het inlezen: " + (e?.message || e) + ". Probeer Verversen opnieuw.";
+  } finally {
+    bezig = false; knop.disabled = false; knop.textContent = "Verversen";
+    $("menuBron").textContent = $("bron").textContent;
+  }
 }
 $("ververs").onclick = start;
 $("runKeuze").onchange = tekenRun;

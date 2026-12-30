@@ -566,6 +566,20 @@ function analyseerRun(r, seq, t) {
   }
 }
 
+function cephResync(r, tekst) {
+  if (!r.kill) return undefined;
+  let tDown = null, tUp = null;
+  for (const regel of tekst.split("\n")) {
+    const i = regel.indexOf(" "); if (i < 0) continue;
+    const ts = parseFloat(regel.slice(0, i)), t = regel.slice(i + 1);
+    if (!isFinite(ts) || ts < r.kill) continue;
+    const down = /osds? down|OSD_DOWN/.test(t);
+    if (tDown === null) { if (down) tDown = ts; continue; }
+    if (tUp === null) { if (!down) tUp = ts; else continue; }
+    if (!/degraded/i.test(t)) return Math.round(ts - tUp);
+  }
+  return undefined;
+}
 function statusSleutel(v, tekst) {
   // DRBD: alleen de verbindingsstatus (cs:). Het schijfsignaal (ds:Diskless) komt soms wel en soms niet,
   // de verbroken verbinding komt altijd: daarmee zijn de runs eerlijk te vergelijken.
@@ -641,7 +655,15 @@ async function inlezen(b) {
     if (f["rtt.txt"]) r.rtt = rttGem(await b[f["rtt.txt"]]());
     const { seq, t } = parseAcks(await b[f["acks.csv"]]());
     analyseerRun(r, seq, t);
-    if (f["status.log"]) r.detectie = detectie(r, await b[f["status.log"]]());
+    if (f["status.log"]) {
+      const st = await b[f["status.log"]]();
+      r.detectie = detectie(r, st);
+      // Ceph: de resync van het script (tot HEALTH_OK) is niet bruikbaar, want HEALTH_OK bleef weg door clock skew en
+      // cephadm-meldingen. Daarom: van "OSD weer actief" tot "geen degraded data meer", uit de statuslog.
+      if (r.v === "V4" && r.s === "S2") r.resync = cephResync(r, st);
+    }
+    // Ceph S1: de failovertijd hangt af van wanneer de failover met de hand werd bevestigd, dus niet bruikbaar
+    if (r.v === "V4" && r.s === "S1") r.failover = undefined;
     if (f["v5-samenvatting.txt"]) {   // V5 (back-up): RPO = einde back-up tot uitval; "failover" = terugzetten op node2
       const tekst = await b[f["v5-samenvatting.txt"]](), getal = re => { const m = tekst.match(re); return m ? parseFloat(m[1]) : null; };
       const rpo = getal(/RPO[^:]*:\s*([\d.]+)/), terug = getal(/terugzetten duur[^:]*:\s*([\d.]+)/);
@@ -683,7 +705,8 @@ function tekenFaseVergelijk() {
   const rttV = (f, v) => gem([...alle.rtt.filter(x => x.fase === f && x.v === v).map(x => x.rtt), ...alle.runs.filter(r => r.fase === f && r.v === v).map(r => r.rtt)]);
   const cel = (a, b, d, beter, isA) => {
     if (b === null || b === undefined || !isFinite(b)) return `<td class="muted">–</td>`;
-    if (isA || a === null || !isFinite(a) || a === 0) return `<td>${fmt(b, d)}</td>`;
+    if (isA || a === null || !isFinite(a)) return `<td>${fmt(b, d)}</td>`;
+    if (a === 0) return b > 0 && beter === "laag" ? `<td>${fmt(b, d)} <span class="bad">(was 0)</span></td>` : `<td>${fmt(b, d)}</td>`;
     const pct = (b - a) / a * 100, slechter = beter === "laag" ? pct > 0 : pct < 0;
     return `<td>${fmt(b, d)} <span class="${slechter ? "bad" : "muted"}">(${pct >= 0 ? "+" : ""}${fmt(pct, 0)}%)</span></td>`;
   };
@@ -694,9 +717,9 @@ function tekenFaseVergelijk() {
     html += `<tr><td>${isA ? `<span class="stip" style="background:${vKleur(v)}"></span>${esc(label(v))}` : ""}</td><td>${esc(faseLabel(f))}</td>`
       + `<td>${isA ? `<span class="muted">zelfde netwerk</span>` : fmt(rttV(f, v), 1)}</td>`
       + cel(fioV("A", v, "latGem"), fioV(f, v, "latGem"), 2, "laag", isA) + cel(fioV("A", v, "iops"), fioV(f, v, "iops"), 0, "hoog", isA) + cel(fioV("A", v, "mbs"), fioV(f, v, "mbs"), 0, "hoog", isA)
-      + cel(runV("A", v, "S1", "verloren"), runV(f, v, "S1", "verloren"), 0, "laag", isA) + cel(runV("A", v, "S2", "bevrS"), runV(f, v, "S2", "bevrS"), 1, "laag", isA) + `</tr>`;
+      + (v === "V3" ? `<td>${fmt(runV(f, v, "S1", "verloren"), 0)} <span class="muted">(toeval)</span></td>` : cel(runV("A", v, "S1", "verloren"), runV(f, v, "S1", "verloren"), 0, "laag", isA)) + cel(runV("A", v, "S2", "bevrS"), runV(f, v, "S2", "bevrS"), 1, "laag", isA) + `</tr>`;
   }
-  el.innerHTML = html + `</table><div class="muted" style="margin-top:6px">Tussen haakjes: verschil met fase A. Rood = slechter door de afstand.</div>`;
+  el.innerHTML = html + `</table><div class="muted" style="margin-top:6px">Tussen haakjes: verschil met fase A. Rood = slechter door de afstand. Bij V3 hangt het verlies af van waar de uitval in de syncoid-minuut valt, dus daar zegt het verschil tussen A en B niets.</div>`;
 }
 
 /* ---------- tekenen ---------- */

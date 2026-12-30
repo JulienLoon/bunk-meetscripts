@@ -48,6 +48,9 @@ rood() { printf '\033[31m%s\033[0m\n' "$*"; }
 groen() { printf '\033[32m%s\033[0m\n' "$*"; }
 stap() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 fout() { rood "FOUT: $*"; exit 1; }
+# Voor het dashboard: zolang een test of fio loopt, staat in resultaten/bezig.txt wat er bezig is
+# (regel 1: omschrijving, regel 2: starttijd, regel 3: map van de run). Het bestand verdwijnt aan het eind vanzelf.
+bezig_start() { printf '%s\n%s\n%s\n' "$1" "$(date +%s)" "${2:-}" > "$RES/bezig.txt"; trap 'rm -f "$RES/bezig.txt"' EXIT; }
 vraag() { local a; read -r -p "$1 [j/N] " a; [[ "$a" =~ ^[jJyY]$ ]]; }
 
 # ---------- instellingen per variant (uit het testdocument) ----------
@@ -197,6 +200,7 @@ cmd_test() {
   local MAP="$RES/${PRE}${V}-${S}-r${R}"
   if [ -e "$MAP/acks.csv" ]; then vraag "$MAP bestaat al. Overschrijven?" || exit 0; rm -rf "$MAP"; fi
   mkdir -p "$MAP"
+  bezig_start "Test $V $S herhaling $R${PRE:+ (fase B · $NODE2)}" "$(basename "$MAP")"
   exec > >(tee -a "$MAP/bunk.log") 2>&1
 
   stap "$V ($NAAM), $S, herhaling $R, fase $FASE${PRE:+ (replica $NODE2)}"
@@ -317,6 +321,7 @@ cmd_fio() {
     mv "$RES/fio/fio-${PRE}$V.json" "$OUD/"; mv "$RES/fio/rtt-${PRE}$V.txt" "$OUD/" 2>/dev/null; mv "$RES"/resources/res-${PRE}$V-*.log "$OUD/" 2>/dev/null || true
     groen "oude meting bewaard in $OUD"
   fi
+  bezig_start "fio-meting $V${PRE:+ (fase B · $NODE2)}, duurt ruim 3 minuten"
   [ "$FASE" = B ] && fase_b_check "$RES/fio/rtt-${PRE}$V.txt"
   stap "fio voor $V ($NAAM), fase $FASE${PRE:+ (replica $NODE2)}, op $WRITER, apparaat $DEV (duurt ruim 3 minuten)"
   cmd_check "$V" fio || { vraag "Er ontbreekt iets (zie boven). Toch doorgaan?" || exit 1; }

@@ -19,7 +19,19 @@
   html, body { margin:0; }
   body { font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
   a { color:var(--accent); }
-  header { position:sticky; top:0; z-index:20; background:var(--bg); border-bottom:1px solid var(--line);
+  .boven { position:sticky; top:0; z-index:20; }
+  .meldbalk { position:relative; background:#4a7fe6; color:#fff; font-weight:600; text-align:center; line-height:1.45;
+    max-height:0; overflow:hidden; padding:0 56px; transition:max-height .35s ease, padding .35s ease, background .3s; }
+  .meldbalk.open { max-height:160px; padding:12px 56px; }
+  .meldbalk.ok { background:#3c9a62; color:#fff; } .meldbalk.fout { background:#c9463d; color:#fff; }
+  .meldbalk .i { position:absolute; left:20px; top:50%; transform:translateY(-50%); width:22px; height:22px; border-radius:50%;
+    background:#fff; color:#4a7fe6; font:700 14px/22px Georgia,serif; text-align:center; }
+  .meldbalk.ok .i { color:#3c9a62; } .meldbalk.fout .i { color:#c9463d; }
+  .meldbalk .x { position:absolute; right:14px; top:50%; transform:translateY(-50%); background:none; border:0; color:#fff;
+    font-size:24px; line-height:1; cursor:pointer; padding:4px 8px; }
+  .meldbalk .lijn { position:absolute; left:0; bottom:0; height:3px; width:0; background:rgba(255,255,255,.85); transition:width .2s; }
+  @media (prefers-reduced-motion: reduce) { .meldbalk, .meldbalk .lijn { transition:none; } }
+  header { position:relative; background:var(--bg); border-bottom:1px solid var(--line);
     padding:12px clamp(16px,3vw,40px); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
   .titel { display:flex; align-items:center; gap:12px; }
   .hamburger { width:40px; height:40px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; display:grid; place-items:center; padding:0; }
@@ -135,6 +147,8 @@
   <div class="onder muted" id="menuBron"></div>
 </nav>
 
+<div class="boven">
+<div class="meldbalk" id="balk" role="status" aria-live="polite"><span class="i">i</span><span id="balkTekst"></span><button class="x" id="balkSluit" aria-label="Melding sluiten">×</button><div class="lijn" id="balkLijn"></div></div>
 <header>
   <div class="titel">
     <button class="hamburger" id="hamburger" aria-label="Menu openen"><span></span></button>
@@ -150,6 +164,7 @@
     <label class="btn">Map kiezen<input id="map" type="file" webkitdirectory multiple hidden></label>
   </div>
 </header>
+</div>
 
 <main>
   <!-- ============ OVERZICHT ============ -->
@@ -441,6 +456,55 @@ function toonPagina() {
 window.addEventListener("hashchange", toonPagina);
 
 /* ---------- inlezen ---------- */
+/* ---------- meldingsbalk bovenaan ---------- */
+let balkSleutel = "", balkWeg = "";   // balkWeg: de melding die je met × hebt weggeklikt
+function balk(tekst, soort = "", voortgang = null) {
+  const el = $("balk"), sleutel = soort + "|" + tekst.replace(/\d+/g, "#");   // zelfde soort melding met andere getallen = dezelfde
+  if (!tekst || sleutel === balkWeg) { el.classList.remove("open"); balkSleutel = ""; return; }
+  balkSleutel = sleutel;
+  $("balkTekst").textContent = tekst;
+  el.classList.remove("ok", "fout"); if (soort) el.classList.add(soort);
+  $("balkLijn").style.width = voortgang === null ? "0" : Math.round(voortgang * 100) + "%";
+  el.classList.add("open");
+}
+$("balkSluit").onclick = () => { balkWeg = balkSleutel; $("balk").classList.remove("open"); };
+
+// Draait er op de logger een test of fio? bunk.sh zet dat in resultaten/bezig.txt (en haalt het aan het eind weer weg).
+async function leesBezig() {
+  try {
+    const r = await metTimeout("data/bezig.txt", 8000);
+    if (!r.ok) return null;
+    const [omschr, start, map] = (await r.text()).split("\n");
+    const t = Number(start);
+    if (!omschr || !isFinite(t) || Date.now() / 1000 - t > 4 * 3600) return null;   // ouder dan 4 uur: afgebroken run
+    let stap = "";
+    if (map) {
+      const log = await metTimeout("data/" + encodeURIComponent(map) + "/bunk.log", 8000).then(x => x.ok ? x.text() : "").catch(() => "");
+      const kop = log.replace(/\x1b\[[0-9;]*m/g, "").split("\n").filter(l => /^== \d\/\d /.test(l)).pop();
+      if (kop) stap = kop.slice(3);
+    }
+    return { omschr, t, stap };
+  } catch (e) { return null; }
+}
+function toonBezig(b) {
+  const min = Math.max(0, Math.round((Date.now() / 1000 - b.t) / 60));
+  const sinds = new Date(b.t * 1000).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  balk(`${b.omschr} is bezig${b.stap ? " · stap " + b.stap : ""} · gestart ${sinds} (${min} min geleden)`);
+}
+let wasBezig = false;
+async function controleerBezig() {
+  if (bezig) return;   // tijdens het inlezen niet
+  const b = await leesBezig();
+  if (b) { wasBezig = true; toonBezig(b); return; }
+  if (wasBezig) {      // net klaar: resultaten opnieuw inlezen
+    wasBezig = false;
+    await start();
+    balk("Test klaar: de resultaten zijn bijgewerkt.", "ok");
+    setTimeout(() => { if (balkSleutel.startsWith("ok|")) balk(""); }, 8000);
+  }
+}
+setInterval(controleerBezig, 10000);
+
 function metTimeout(url, ms) {   // een verzoek dat niet terugkomt, laat de pagina niet hangen
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   return fetch(url, { cache: "no-store", signal: c.signal }).finally(() => clearTimeout(t));
@@ -457,8 +521,10 @@ async function vanServer() {
     for (const p of lijst) b[p] = () => haal(p);
     // de bestanden die de pagina nodig heeft alvast ophalen, 8 tegelijk (via de tunnel is één voor één traag)
     const nodig = lijst.filter(p => /(^|\/)(acks\.csv|kill-tijd\.txt|resync-s\.txt|failover-s\.txt|verify\.txt|rtt\.txt|status\.log|v5-samenvatting\.txt|fio-[^/]+\.json|res-[^/]+\.log|rtt-[^/]+\.txt)$/.test(p));
-    let i = 0;
-    await Promise.all(Array.from({ length: 8 }, async () => { while (i < nodig.length) await haal(nodig[i++]); }));
+    let i = 0, klaar = 0;
+    const tel = () => balk(`Gegevens ophalen… even geduld (${klaar} van ${nodig.length})`, "", nodig.length ? klaar / nodig.length : 0);
+    tel();
+    await Promise.all(Array.from({ length: 8 }, async () => { while (i < nodig.length) { await haal(nodig[i++]); klaar++; tel(); } }));
     return b;
   } catch (e) { return null; }
 }
@@ -996,10 +1062,19 @@ async function start() {
       bronNaam = "Live uit de map resultaten";
       await inlezen(b);
       $("bron").textContent = `${bronNaam} · bijgewerkt ${new Date().toLocaleTimeString("nl-NL")}` + (mislukt ? ` · ${mislukt} bestand(en) niet geladen, ververs opnieuw` : "");
-    } else { $("bron").textContent = "Geen server gevonden of geen antwoord: probeer Verversen nog een keer, of kies een map resultaten."; await inlezen({}); }
+      const b2 = await leesBezig();
+      if (b2) { wasBezig = true; toonBezig(b2); }
+      else if (mislukt) balk(`${mislukt} bestand(en) konden niet worden geladen. Klik op Verversen om het opnieuw te proberen.`, "fout");
+      else balk("");
+    } else {
+      $("bron").textContent = "Geen server gevonden of geen antwoord: probeer Verversen nog een keer, of kies een map resultaten.";
+      balk("Geen verbinding met de server. Klik op Verversen om het opnieuw te proberen.", "fout");
+      await inlezen({});
+    }
   } catch (e) {
     console.error(e);
     $("bron").textContent = "Fout bij het inlezen: " + (e?.message || e) + ". Probeer Verversen opnieuw.";
+    balk("Er ging iets mis bij het inlezen. Klik op Verversen om het opnieuw te proberen.", "fout");
   } finally {
     bezig = false; knop.disabled = false; knop.textContent = "Verversen";
     $("menuBron").textContent = $("bron").textContent;
